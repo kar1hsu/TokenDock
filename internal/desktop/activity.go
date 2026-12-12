@@ -115,16 +115,32 @@ func modelNames(a *usage.Answer) string {
 }
 
 func (c *scopeView) follow() {
-	ui.Dynamic(func() {
+	ui.Show(func() bool {
 		f := c.focus.Get()
-		if f.Session == "" && f.Scope != usage.Global {
-			ui.Row().Style(row, s.Gap(5), s.PaddingX(5)).Children(func() {
-				dot(turquoise, 5)
-				word("跟随最新", 11, s.Medium, muted)
-			})
-			return
+		if f.Session != "" || f.Scope == usage.Global {
+			return true
 		}
-		action("回到最新", nil, quiet, func() { c.choose(usage.Focus{}) }).Style(s.FontSize(12), s.TextColor(accent), s.PaddingX(5), s.Height(25))
+		if !c.tray {
+			b := c.browsing()
+			if x := c.selection.Get().Session; x != nil {
+				if open, set := b.openProjects.Get()[x.Home.ID]; set && !open {
+					return true
+				}
+				a := b.answerView(x.ID)
+				if a.mode.Get() == showList {
+					return a.scroll.Y() > 0
+				}
+				return a.end.Get() > 0
+			}
+		}
+		return false
+	}, func() {
+		action("回到最新", nil, quiet, c.latest).Style(s.FontSize(12), s.TextColor(accent), s.PaddingX(5), s.Height(25))
+	}, func() {
+		ui.Row().Style(row, s.Gap(5), s.PaddingX(5)).Children(func() {
+			dot(turquoise, 5)
+			word("跟随最新", 11, s.Medium, muted)
+		})
 	})
 }
 
@@ -297,14 +313,9 @@ func (c *scopeView) answers(id string) {
 		}
 		return nil
 	}
-	mode := ui.NewSignal(showList)
-	end := ui.NewSignal(0)
-	c.answerControls(selected, mode, end)
-	ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
-		if f == (usage.Focus{}) && f != prev {
-			end.Set(0)
-		}
-	})
+	a := c.browsing().answerView(id)
+	mode, end := a.mode, a.end
+	answerControls(selected, mode)
 	ui.Show(func() bool { x := selected(); return x != nil && len(x.Answers) > 0 }, func() {
 		ui.Show(func() bool { return mode.Get() == showList }, func() {
 			detailsHeader("问答 / 模型")
@@ -317,7 +328,14 @@ func (c *scopeView) answers(id string) {
 				on := func() bool { x := c.selection.Get().Answer; return x != nil && x.ID == a.ID }
 				stamp := time.UnixMilli(a.Last).Local().Format("01/02 15:04:05")
 				b := ui.ButtonBase().Label("查看问答 "+stamp).Style(detailRow, s.Height(46), s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
-					OnClick(func() { c.choose(usage.Focus{Session: id, Turn: a.ID}) })
+					OnClick(func() {
+						// A new list selection targets that group. Toggling
+						// display modes alone should never restart paging.
+						if session := selected(); session != nil {
+							end.Set(len(session.Answers) - r.Index()/groupSize*groupSize)
+						}
+						c.choose(usage.Focus{Session: id, Turn: a.ID})
+					})
 				b.Children(func() {
 					models := modelNames(&a)
 					ui.Column().Style(nameCell, s.Gap(2)).Tooltip(stamp + "\n" + models).Children(func() {
@@ -341,19 +359,17 @@ func (c *scopeView) answers(id string) {
 					})
 					metricCells(a.Metrics)
 				})
-			}).RowHeight(47).KeepOffset(func() bool { return c.focus.Get().Turn == "" }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-			list.Label("问答列表")
-			// Follow explicit navigation only. Background snapshots can reorder
-			// sessions and insert answers without commandeering either scroller.
-			ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
-				if f.Scope != usage.Latest || f == prev {
-					return
-				}
-				x := c.selection.Peek()
+			}).RowHeight(47).KeepOffset(func() bool { return c.focus.Get().Turn == "" && a.scroll.Y() == 0 }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
+			list.Label("问答列表").TrackScroll(a.scroll)
+			// A chart selection should be visible when returning to the
+			// table. Ordinary tab changes restore the exact reading offset.
+			if a.revealTurn {
+				a.revealTurn = false
+				x := c.book.Peek().Resolve(usage.Focus{Session: id, Turn: a.turn})
 				if x.Session != nil && x.Session.ID == id && x.Answer != nil {
 					list.ScrollTo(len(x.Session.Answers)-x.Number, 0)
 				}
-			})
+			}
 		}, func() {
 			ui.Dynamic(func() {
 				if x := selected(); x != nil && len(x.Answers) > 0 {

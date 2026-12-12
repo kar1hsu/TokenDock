@@ -62,6 +62,7 @@ var (
 	sourceIcon   = glyph("M8 3V8 M16 3V8 M5 8H19V11A7 7 0 0 1 5 11Z M12 18V21")
 	settingsIcon = glyph("M3 7H7 M11 7H21 M3 17H13 M17 17H21 M7 7A2 2 0 1 0 11 7A2 2 0 1 0 7 7 M13 17A2 2 0 1 0 17 17A2 2 0 1 0 13 17")
 	refreshIcon  = glyph("M20.5 10A8.5 8.5 0 0 0 6.2 6L3.6 8.7 M3.5 3.9V9H8.6 M3.5 14A8.5 8.5 0 0 0 17.8 18L20.4 15.3 M20.5 20.1V15H15.4")
+	backIcon     = glyph("M20 12H4M11 5L4 12L11 19")
 	arrowIcon    = glyph("M4 12H20M13 5L20 12L13 19")
 	outIcon      = glyph("M6 18L18 6M6 6H18V18")
 	inIcon       = glyph("M18 6L6 18M6 6V18H18")

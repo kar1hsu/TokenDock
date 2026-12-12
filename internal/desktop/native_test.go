@@ -107,7 +107,12 @@ func TestNativeSmoke(t *testing.T) {
 			return single > idle && single < previous
 		})
 	}
-	mygo.RunOnMain(func() { d.win.Close() })
+	mygo.RunOnMain(func() {
+		d.v.navigate(trends)
+		d.v.tabs[trends].setPeriod(1)
+		d.v.tabs[trends].setFilter(usage.Filter{Tool: usage.Gravity})
+		d.win.Close()
+	})
 	waitFor("closing hides window without exiting", func() bool { return !d.win.IsVisible() && !d.win.IsDestroyed() })
 	mygo.RunOnMain(d.toggle)
 	waitFor("native flyout visible", func() bool { return d.pop != nil && d.pop.IsVisible() })
@@ -176,7 +181,16 @@ func TestNativeSmoke(t *testing.T) {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
 		return title == (menuSpeed{consumed: "216", tokens: true})
 	})
-	mygo.RunOnMain(func() { surface.choose(usage.Focus{}); d.show(overview) })
+	mygo.RunOnMain(func() { surface.choose(usage.Focus{}); d.show(resumePage) })
+	waitFor("flyout resumes the hidden report with its original period and tool", func() bool {
+		tab := d.v.tabs[trends]
+		return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == trends && tab.period.Peek() == 1 && tab.filter.Peek().Tool == usage.Gravity
+	})
+	mygo.RunOnMain(func() { d.show(sources) })
+	waitFor("explicit source navigation remembers the report", func() bool {
+		return d.v.page.Peek() == sources && d.v.sourceBack == trends
+	})
+	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Codex})
 	waitFor("removing timed source restores actual untimed count", func() bool {

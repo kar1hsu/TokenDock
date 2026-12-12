@@ -152,16 +152,13 @@ func tableCounts(c usage.Counts, total int64, col s.Color, speed *usage.Rate, ac
 }
 
 // Keep the scroll container alive across rate ticks, scan progress and
-// usage updates. A different period, filter or editor is a different list.
+// usage updates. An open disclosure stays open across date changes.
 func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 	type layout struct {
-		filter               usage.Filter
-		live, editing, empty bool
+		filter      usage.Filter
+		live, empty bool
 	}
 	ui.DynamicOn(func() layout {
-		if page == projects && v.editing.Get() != "" {
-			return layout{editing: true}
-		}
 		state := data.Get()
 		if state == nil || len(state.totals.ByTool) == 0 && (state.rates == nil || len(state.rates.ByTool) == 0) {
 			return layout{empty: true}
@@ -169,22 +166,13 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 		return layout{filter: state.filter, live: state.rates != nil}
 	}, func(k layout) {
 		if k.empty {
+			v.tabs[page].resetRows()
 			ui.Dynamic(func() {
 				if d := v.current(); d != nil {
-					v.empty(d)
+					v.emptyReport(d, v.tabs[page])
 				} else {
 					ui.Text("正在打开本地索引…").Style(caption)
 				}
-			})
-			return
-		}
-		if k.editing {
-			ui.ScrollView().Style(grow, s.MinHeight(0)).Children(func() {
-				ui.Dynamic(func() {
-					if d := v.current(); d != nil {
-						v.aliasEditor(d)
-					}
-				})
 			})
 			return
 		}
@@ -193,30 +181,53 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 			label = "项目"
 		}
 		tableHeader(label, k.live)
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.PaddingBottom(15)).Children(func() {
-			ui.Dynamic(func() {
+		tab := v.tabs[page]
+		ui.ScrollView().Label(label+"列表").Style(s.Grow(1), s.MinHeight(0), s.PaddingBottom(15)).TrackScroll(tab.scroll).Children(func() {
+			rows := func() []rankItem {
 				if state := data.Get(); state != nil {
-					v.rankingRows(page, state)
+					return tab.rankingRows(page, state)
 				}
+				return nil
+			}
+			ui.For(rows, func(it rankItem) string { return it.id }, func(it rankItem) {
+				tab.disclosure(page, it, data)
+			})
+			ui.Box().Style(line)
+			ui.Dynamic(func() {
+				state := data.Get()
+				if state == nil {
+					return
+				}
+				label := "合计"
+				var total *usage.Rate
+				if state.rates != nil {
+					label = "全部"
+					cur := state.rates.Current()
+					total = &cur
+				}
+				ui.Row().Style(tableStyle, s.Height(52), s.Hover(s.Background(paper))).Children(func() {
+					word(label, 13, s.Semibold, ink).Style(equal)
+					tableCounts(state.totals.Counts, state.totals.Total(), bodyText, total, tracking(state.snapshot, state.filter.Tool))
+					ui.Box().Style(s.Width(13))
+				})
 			})
 		})
 	})
 }
 
-func (v *view) rankingRows(page int, state *statsReport) {
+type rankItem struct {
+	id, name        string
+	count           usage.Counts
+	speed           usage.Rate
+	total           int64
+	live, monitored bool
+}
+
+func (tab *reportTab) rankingRows(page int, state *statsReport) []rankItem {
 	d, f, r, o, rates := state.snapshot, state.filter, state.totals, state.options, state.rates
-	type item struct {
-		name      string
-		count     usage.Counts
-		speed     *usage.Rate
-		monitored bool
-	}
-	items := []item{}
-	var total *usage.Rate
+	items := []rankItem{}
 	var active usage.Report
 	if rates != nil {
-		cur := rates.Current()
-		total = &cur
 		var rows []usage.Bucket
 		for _, b := range d.Rows {
 			if tracking(d, b.Tool) {
@@ -225,30 +236,33 @@ func (v *view) rankingRows(page int, state *statsReport) {
 		}
 		active = f.Report(rows, d.Time)
 	}
-	ic := cubeIcon
 	if page == models {
 		for name, c := range r.ByModel {
-			it := item{name: name, count: c}
+			it := rankItem{id: name, name: name, count: c, total: r.Total(), live: rates != nil}
 			if rates != nil {
 				speed := rates.ByModel[name]
-				it.speed = &speed
+				it.speed = speed
 				_, it.monitored = active.ByModel[name]
 			}
 			items = append(items, it)
 		}
 	} else {
-		ic = folderIcon
 		for p, c := range r.ByProject {
-			it := item{name: o.nameByID[p.ID], count: c}
+			it := rankItem{id: p.ID, name: o.nameByID[p.ID], count: c, total: r.Total(), live: rates != nil}
 			if rates != nil {
 				speed := rates.ByProject[p]
-				it.speed = &speed
+				it.speed = speed
 				_, it.monitored = active.ByProject[p]
 			}
 			items = append(items, it)
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
+		// Once a row is open, new usage must not move it away from
+		// the pointer. New items go below the existing rows.
+		if a, b := tab.order[items[i].id], tab.order[items[j].id]; len(tab.details) > 0 && a != b {
+			return b == 0 || a != 0 && a < b
+		}
 		if rates != nil && items[i].speed.Total() != items[j].speed.Total() {
 			return items[i].speed.Total() > items[j].speed.Total()
 		}
@@ -257,32 +271,14 @@ func (v *view) rankingRows(page int, state *statsReport) {
 		}
 		return items[i].count.Total() > items[j].count.Total()
 	})
-	for _, it := range items {
-		b := ui.ButtonBase().Label("筛选 "+it.name).Style(tableStyle, s.Height(54)).OnClick(func() {
-			if page == projects {
-				v.project.Set(it.name)
-			} else {
-				v.model.Set(it.name)
-			}
-			v.navigate(trends)
-		})
-		b.Children(func() {
-			ui.Row().Style(row, equal, s.Gap(10), s.TextColor(muted)).Children(func() {
-				icon(ic, 18)
-				word(it.name, 13, s.Medium, ink).Style(grow).Tooltip(it.name)
-			})
-			tableCounts(it.count, r.Total(), flame, it.speed, it.monitored)
-			icon(chevron, 13)
-		})
+	tab.order = make(map[string]int, len(items))
+	for i, it := range items {
+		tab.order[it.id] = i + 1
 	}
-	ui.Box().Style(line)
-	ui.Row().Style(tableStyle, s.Height(52)).Children(func() {
-		label := "合计"
-		if rates != nil {
-			label = "全部"
+	for id := range tab.details {
+		if tab.order[id] == 0 {
+			delete(tab.details, id)
 		}
-		word(label, 13, s.Semibold, ink).Style(equal)
-		tableCounts(r.Counts, r.Total(), bodyText, total, tracking(d, f.Tool))
-		ui.Box().Style(s.Width(13))
-	})
+	}
+	return items
 }

@@ -35,14 +35,7 @@ func (d *desktop) show(page int) {
 	if d.pop != nil {
 		d.pop.Close()
 	}
-	if page >= 0 {
-		d.v.preview.Set(nil)
-		d.v.reset()
-		if page == trends {
-			d.v.period.Set(livePeriod)
-		}
-		d.v.navigate(page)
-	}
+	d.v.navigate(page)
 	if runtime.GOOS == "darwin" {
 		mygo.App.Dock.Show()
 	}
@@ -200,11 +193,11 @@ func (d *desktop) bindLifecycle() {
 			d.tray.Destroy()
 		}
 	})
-	mygo.App.OnSecondInstance(func([]string, string) { d.show(-1) })
+	mygo.App.OnSecondInstance(func([]string, string) { d.show(resumePage) })
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnActivate(func(visible bool) {
 		if !visible && d.pop == nil && d.win != nil && mygo.App.ActivationPolicy() == mygo.ActivationPolicyRegular {
-			d.show(-1)
+			d.show(resumePage)
 		}
 	})
 }

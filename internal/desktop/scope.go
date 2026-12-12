@@ -80,6 +80,9 @@ func (v *view) scopes(tray bool) *scopeView {
 
 func (c *scopeView) choose(next usage.Focus) {
 	v := c.v
+	if next.Session != "" && next.Turn != "" {
+		c.browsing().answerView(next.Session).turn = next.Turn
+	}
 	if !c.tray && v.preview.Peek() != nil {
 		v.sampleFocus.Set(next)
 		return
@@ -96,10 +99,17 @@ func (c *scopeView) choose(next usage.Focus) {
 
 func (c *scopeView) switchTo(scope usage.Scope) {
 	f := c.focus.Peek()
-	// Keep a pinned question when inspecting its session or the global
-	// total. "回到最新" explicitly returns to following live selections.
-	if scope == usage.Conversation && f.Scope == usage.Latest && f.Session == "" {
-		if sel, a := c.selection.Peek(), c.book.Peek(); sel.Session != nil && a != nil && len(a.Sessions) > 0 && sel.Session.ID != a.Sessions[0].ID {
+	if f.Scope == scope {
+		return
+	}
+	// A deliberate switch to this conversation pins it. Switching
+	// scopes preserves any explicit question until "回到最新".
+	if scope == usage.Conversation && f.Session == "" {
+		sel := c.selection.Peek()
+		if sel.Session == nil {
+			sel = c.book.Peek().Resolve(usage.Focus{})
+		}
+		if sel.Session != nil {
 			f.Session = sel.Session.ID
 		}
 	}

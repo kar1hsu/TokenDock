@@ -138,7 +138,7 @@ func TestTray(t *testing.T) {
 	if err := tt.Click("数据来源"); err != nil || v.page.Peek() != sources || v.preview.Peek() != nil {
 		t.Fatalf("sources button: %v", err)
 	}
-	if err := tt.Click("打开面板"); err != nil || v.page.Peek() != overview {
+	if err := tt.Click("打开面板"); err != nil || v.page.Peek() != sources {
 		t.Fatalf("dashboard button: %v", err)
 	}
 }
@@ -173,15 +173,15 @@ func TestPreviewAndOptIn(t *testing.T) {
 	}
 	click("用量趋势")
 	click("近 30 天")
-	if v.period.Peek() != 2 {
+	if v.tabs[trends].period.Peek() != 2 {
 		t.Fatal("range did not change")
 	}
 	click("查看 Claude Code")
-	if v.tool.Peek() != "Claude Code" {
+	if v.tabs[trends].filter.Peek().Tool != usage.Claude {
 		t.Fatal("tool filter failed")
 	}
 	click("重置")
-	if v.tool.Peek() != "全部工具" {
+	if v.tabs[trends].filter.Peek().Tool != "" {
 		t.Fatal("reset failed")
 	}
 	click("退出示例")
@@ -215,7 +215,9 @@ func TestDashboardSizes(t *testing.T) {
 			v := newView()
 			v.apply(demo(stamp))
 			v.page.Set(tc.page)
-			v.period.Set(tc.days)
+			if tc.page >= trends && tc.page <= projects {
+				v.tabs[tc.page].setPeriod(tc.days)
+			}
 			tt := ui.NewTesterWith(v.main, float32(tc.w), float32(tc.h), ui.TesterOptions{Dark: tc.dark})
 			if !tt.HasText("TokenDock") {
 				t.Fatal("missing app name")
@@ -264,9 +266,9 @@ func TestSourceControlsAndProjectAlias(t *testing.T) {
 		t.Fatal(cmds)
 	}
 	click("完成")
-	click("筛选 Orbit API")
-	if v.page.Peek() != trends || v.project.Peek() != "Orbit API" {
-		t.Fatal("filter did not open dashboard")
+	click("展开 Orbit API")
+	if v.page.Peek() != projects || v.tabs[projects].details["Orbit API"] == nil {
+		t.Fatal("project should expand in place")
 	}
 	click("数据来源")
 	click("暂停 Codex")

@@ -47,7 +47,7 @@ func (mode answerMode) value(m usage.Metrics) (float64, string) {
 	}
 }
 
-func (c *scopeView) answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode], end *ui.Signal[int]) {
+func answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode]) {
 	ui.Row().Style(row, s.NoShrink(true), s.Height(61), s.PaddingTop(9)).Children(func() {
 		ui.Text(func() string { return mode.Get().title() }).Style(section)
 		ui.Dynamic(func() {
@@ -71,17 +71,7 @@ func (c *scopeView) answerControls(selected func() *usage.Session, mode *ui.Sign
 					m := answerMode(i)
 					on := func() bool { return mode.Get() == m }
 					b := ui.ButtonBase().Label("逐问"+title).Style(s.Height(24), s.PaddingX(9), s.Radius(6), s.TextColor(muted), s.Hover(s.TextColor(ink)), s.When(on, s.Background(paper), lift, s.TextColor(ink))).
-						OnClick(func() {
-							if mode.Peek() == showList {
-								x := c.selection.Peek()
-								last := 0
-								if x.Answer != nil && x.Number <= x.Session.Questions-groupSize {
-									last = x.Session.Questions - (x.Session.Questions-x.Number)/groupSize*groupSize
-								}
-								end.Set(last)
-							}
-							mode.Set(m)
-						})
+						OnClick(func() { mode.Set(m) })
 					b.Children(func() { ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Medium)) })
 				}
 			})
@@ -102,22 +92,29 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 	ui.Row().Style(row, s.Height(30), s.PaddingX(10), s.Radius(8), s.Background(canvas), s.NoShrink(true)).Children(func() {
 		word("每柱一次问答", 11, s.Medium, muted)
 		ui.Spacer()
-		if lo > 1 {
-			action("上一组", nil, quiet, func() { end.Set(lo - 1) }).Style(s.Height(22), s.FontSize(11), s.TextColor(accent))
+		if total > groupSize {
+			action("上一组", nil, quiet, func() {
+				if lo > 1 {
+					end.Set(lo - 1)
+				}
+			}).Disabled(lo == 1).Style(s.Height(22), s.FontSize(11), s.TextColor(accent), s.Disabled(s.TextColor(axis), s.Opacity(.55)))
 		}
 		rangeText := fmt.Sprintf("第 %d – %d 问   /   共 %d 问", lo, hi, total)
 		if lo == hi {
 			rangeText = fmt.Sprintf("第 %d 问   /   共 %d 问", lo, total)
 		}
-		word(rangeText, 11, s.Medium, bodyText).Style(num)
-		if hi < total {
+		word(rangeText, 11, s.Medium, bodyText).Style(num, s.MinWidth(145), s.TextAlign(s.Center))
+		if total > groupSize {
 			action("下一组", nil, quiet, func() {
+				if hi >= total {
+					return
+				}
 				if hi+groupSize >= total {
 					end.Set(0)
 				} else {
 					end.Set(hi + groupSize)
 				}
-			}).Style(s.Height(22), s.FontSize(11), s.TextColor(accent))
+			}).Disabled(hi >= total).Style(s.Height(22), s.FontSize(11), s.TextColor(accent), s.Disabled(s.TextColor(axis), s.Opacity(.55)))
 		}
 	})
 	var peak float64
@@ -165,6 +162,7 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 			}
 			b := ui.ButtonBase().Label("对比"+label).Tooltip(hint).Style(equal, s.MaxWidth(111), s.Height(s.Fill), s.Radius(8), s.Padding(0), s.Hover(s.Background(field))).OnClick(func() {
 				end.Set(hi)
+				c.browsing().answerView(sess.ID).revealTurn = true
 				c.choose(usage.Focus{Session: sess.ID, Turn: a.ID})
 			})
 			b.Children(func() {

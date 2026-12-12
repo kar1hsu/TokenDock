@@ -142,10 +142,21 @@ func chartSpeed(r *usage.Rates, pref speedKind) speedKind {
 	return consumption
 }
 
+// Keep the first available curve until an explicit choice. Otherwise a
+// late timing record can replace the usage plot while the user reads it.
+func rememberSpeed(data *ui.Memo[*statsReport], pref *ui.Signal[speedKind]) {
+	ui.Watch(data.Get, func(state, _ *statsReport) {
+		if pref.Peek() == automatic && state != nil && state.rates != nil && anySpeeds(state.rates) {
+			pref.Set(chartSpeed(state.rates, automatic))
+		}
+	})
+}
+
 // The two clocks have different denominators. Never put them on one axis.
 // The primary readout follows available evidence, even during a manual
 // inspection of the other curve.
-func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
+func speedHeader(r *usage.Rates, monitored bool, tab *reportTab) {
+	pref, mode := tab.pref, tab.liveMode
 	cur := r.Current()
 	first, second := chartSpeed(r, automatic), generation
 	if first == generation {
@@ -166,7 +177,7 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
 				numSize, top = 30, 7
 			}
 			color, indicator := ink, axis
-			if kind == selected {
+			if kind == selected && mode.Get() == totalView {
 				indicator = flame
 			} else {
 				color = bodyText
@@ -195,7 +206,7 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
 				hint += " 点击查看近 15 分钟趋势。"
 			}
 			b := ui.ButtonBase().Style(s.Align(s.Center), s.Justify(s.Start), s.Radius(8), s.Gap(4)).
-				Label("查看" + kind.label()).Tooltip(hint)
+				Label("查看" + kind.label()).Tooltip(hint).Disabled(!available)
 			b.Style(s.MinWidth(0))
 			if i == 0 {
 				// Keep the second reading stable as the leading digits change.
@@ -207,7 +218,9 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
 			}
 			if available {
 				b.OnClick(func() {
+					tab.manualSpeed = true
 					pref.Set(kind)
+					mode.Set(totalView)
 				})
 			}
 			b.Children(func() {
@@ -296,6 +309,34 @@ func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates, m
 	}
 }
 
+func minuteLabels(now time.Time) []string {
+	labels := make([]string, usage.RatePoints)
+	for _, ago := range []int{5, 10, 14} {
+		i := usage.RatePoints - 1 - ago
+		labels[i] = minuteName(now, i)
+	}
+	labels[usage.RatePoints-1] = "本分钟"
+	return labels
+}
+
+func minuteTrend(r *usage.Rates, m measure, monitored bool, back func()) {
+	ui.Row().Style(row, s.Height(23), s.MarginBottom(4), s.NoShrink(true)).Children(func() {
+		word(m.title()+" · 按分钟", 13, s.Medium, bodyText)
+		action("返回速度", nil, quiet, back).Style(s.FontSize(11), s.Height(22), s.TextColor(accent))
+		ui.Spacer()
+		word("近 15 分钟 · 本分钟累计中", 12, s.Regular, muted)
+	})
+	values, known := make([]float64, usage.RatePoints), make([]bool, usage.RatePoints)
+	for i, p := range r.Points {
+		values[i] = float64(m.value(p.Counts))
+		known[i] = idleMinute(p, monitored) || p.Responses > 0 && (m != readView || p.Missing&usage.NoRead == 0)
+	}
+	plot(m.title()+"趋势", values, known, minuteLabels(r.Minute), m.color(), true, false, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+		rate := r.Points[i]
+		chartTip(p, b, pt.X, pt.Y, minuteName(r.Minute, i), rate.Counts, rate.Responses > 0)
+	})
+}
+
 func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.Snapshot, monitored bool) {
 	kind := chartSpeed(r, pref)
 	available := hasRates(r, kind)
@@ -321,16 +362,9 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 		return
 	}
 	const n = usage.RatePoints
-	values, known, labels := make([]float64, n), make([]bool, n), make([]string, n)
+	values, known, labels := make([]float64, n), make([]bool, n), minuteLabels(r.Minute)
 	for i, p := range r.Points {
 		values[i], known[i] = kind.value(p, monitored)
-		ago := n - 1 - i
-		switch ago {
-		case 0:
-			labels[i] = "本分钟"
-		case 5, 10, 14:
-			labels[i] = minuteName(r.Minute, i)
-		}
 	}
 	plot(kind.label()+"趋势", values, known, labels, flame, kind == consumption, kind == generation, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		rateTip(p, b, pt, i, r, monitored)

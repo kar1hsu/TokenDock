@@ -45,7 +45,7 @@ func TestRankingScrollSurvivesRefresh(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			const last = "筛选 Item 14"
+			const last = "展开 Item 14"
 			start := rowY(t, tt, last)
 			p := ui.Point{X: 365, Y: 431}
 			tt.Scroll(p, 0, 2400)
@@ -91,7 +91,7 @@ func TestRankingScrollSurvivesRefresh(t *testing.T) {
 				t.Fatalf("new period should start at the top, got %.1f", y)
 			}
 			tt.Scroll(p, 0, 2400)
-			v.tool.Set("Codex")
+			v.tabs[v.page.Peek()].setFilter(usage.Filter{Tool: usage.Codex})
 			tt.Frame()
 			if y := rowY(t, tt, last); y != start {
 				t.Fatalf("new filter should start at the top, got %.1f", y)

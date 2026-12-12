@@ -69,6 +69,25 @@ func sourceNotes(src monitor.Source) (string, string) {
 }
 
 func (v *view) sourcePage() {
+	confirm := ui.NewSignal(usage.Tool(""))
+	ui.DialogFor(confirm, func(t usage.Tool, panel ui.Element) {
+		panel.Style(popStyle, s.Width(382), s.Gap(14), s.Padding(22))
+		ui.Row().Style(row).Children(func() {
+			toolIcon(t, 28)
+			word("清除 "+t.Name()+" 的本机统计？", 16, s.Semibold, ink)
+		})
+		ui.Text("将撤销这个来源的授权并移除它的本机统计索引。原始日志和其他来源的记录都会保留。").Style(s.TextColor(bodyText), s.FontSize(13), s.LineHeight(1.6))
+		v.dialogError()
+		ui.Row().Style(row, s.MarginTop(4)).Children(func() {
+			ui.Spacer()
+			action("取消", nil, soft, func() { confirm.Set("") })
+			action("确认清除", nil, strong, func() {
+				if v.submit(monitor.Command{Action: monitor.Clear, Tool: t}) {
+					confirm.Set("")
+				}
+			}).Style(s.Background(danger), s.TextColor(white), s.Hover(s.Background(s.Hex("#982C42"))))
+		})
+	})
 	ui.Row().Style(row, s.Height(102), s.NoShrink(true)).Children(func() {
 		ui.Column().Style(grow, s.Gap(7)).Children(func() {
 			word("数据来源", 24, s.Semibold, ink)
@@ -82,16 +101,17 @@ func (v *view) sourcePage() {
 			if !d.HasSources() {
 				action("查看示例", eyeIcon, soft, v.sample)
 			} else {
-				action("查看用量", arrowIcon, soft, func() { v.navigate(overview) })
+				back := v.sourceBack
+				action("返回"+sections[back], backIcon, soft, func() { v.navigate(back) })
 			}
 		})
 	})
-	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 2, 22, 0)).Children(func() {
+	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 2, 22, 0)).TrackScroll(v.sourceScroll).Children(func() {
 		ui.Box().Style(line)
 		for _, t := range usage.Tools {
 			ui.Dynamic(func() {
 				if snap := v.live.Get(); snap != nil {
-					v.sourceRow(t, snap.Sources[t])
+					v.sourceRow(t, snap.Sources[t], confirm)
 				}
 			})
 			ui.Box().Style(line)
@@ -107,7 +127,7 @@ func (v *view) sourcePage() {
 		ui.Text("“开启”使用默认路径。“选目录”仅授权选中的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
 	})
 }
-func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
+func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal[usage.Tool]) {
 	ui.Row().Style(row, s.Padding(22, 2), s.Gap(18), s.NoShrink(true)).Children(func() {
 		toolIcon(tool, 40)
 		ui.Column().Style(grow, s.Gap(6)).Children(func() {
@@ -151,20 +171,61 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
 			action("开启", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool}) }).Label("开启 " + tool.Name())
 			return
 		}
-		if v.confirm.Get() == tool {
-			action("取消", nil, quiet, func() { v.confirm.Set("") })
-			action("确认清除", nil, strong, func() {
-				v.confirm.Set("")
-				v.reset()
-				v.submit(monitor.Command{Action: monitor.Clear, Tool: tool})
-			}).Style(s.Background(danger), s.TextColor(white), s.Hover(s.Background(s.Hex("#982C42"))))
-			return
-		}
-		action("清除", nil, quiet, func() { v.confirm.Set(tool) }).Label("清除 " + tool.Name())
+		action("清除", nil, quiet, func() { v.errorText.Set(""); confirm.Set(tool) }).Label("清除 " + tool.Name())
 		if src.Enabled {
 			action("暂停", nil, soft, func() { v.submit(monitor.Command{Action: monitor.Pause, Tool: tool}) }).Label("暂停 " + tool.Name())
 		} else {
 			action("继续", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool, Folder: src.Folder}) }).Label("继续 " + tool.Name())
 		}
 	})
+}
+
+// Inspecting the update indicator should not leave the current report.
+// Keep the anchor alive as new snapshots arrive, including during import.
+func (v *view) sourceStatus() {
+	open := ui.NewSignal(false)
+	b := ui.ButtonBase().Style(row, s.Gap(6), s.PaddingX(5), s.Height(28), s.Radius(6), s.Hover(s.Background(subtle)), s.When(open.Get, s.Background(subtle))).
+		Label("查看来源状态").OnClick(func() { open.Set(!open.Peek()) })
+	b.Children(func() {
+		ui.Dynamic(func() {
+			if d := v.live.Get(); d != nil {
+				text, color, hint := summaryState(d)
+				dot(color, 6)
+				word(text, 12, s.Regular, muted).Style(s.MinWidth(0)).Tooltip(hint)
+			}
+		})
+	})
+	ui.PopoverBase(b, open, func(panel ui.Element) {
+		panel.Style(popStyle, s.Width(292), s.Gap(8), s.Padding(15))
+		ui.Row().Style(row, s.Height(22)).Children(func() {
+			word("来源状态", 14, s.Semibold, ink)
+			ui.Spacer()
+			ui.Text(func() string {
+				if d := v.live.Get(); d != nil {
+					return d.Time.Format("15:04:05 更新")
+				}
+				return ""
+			}).Style(caption, num)
+		})
+		ui.Box().Style(line)
+		ui.Dynamic(func() {
+			d := v.live.Get()
+			if d == nil {
+				return
+			}
+			for _, t := range usage.Tools {
+				status, color := statusOf(d.Sources[t])
+				ui.Row().Style(row, s.Height(27), s.Gap(6)).Children(func() {
+					toolIcon(t, 23)
+					word(t.Name(), 12, s.Medium, ink).Style(s.NoShrink(true))
+					ui.Spacer()
+					dot(color, 5)
+					word(status, 11, s.Medium, bodyText).Style(s.MinWidth(0)).Tooltip(status)
+				})
+			}
+		})
+		ui.Show(func() bool { return v.page.Get() != sources }, func() {
+			action("管理来源", arrowIcon, soft, func() { open.Set(false); v.navigate(sources) }).Style(s.Width(s.Fill), s.MarginTop(3))
+		})
+	}, ui.Placement{Align: s.End, Offset: 7})
 }

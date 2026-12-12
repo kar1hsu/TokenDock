@@ -129,9 +129,11 @@ func (c *scopeView) sessionList() {
 		}
 		return ""
 	})
-	prefs := c.v.openProjects
-	if c.v.preview.Peek() != nil {
-		prefs = ui.NewSignalFunc(map[string]bool{}, maps.Equal[map[string]bool, map[string]bool])
+	b := c.browsing()
+	prefs := b.openProjects
+	initial := b.sidebar == nil
+	if initial {
+		b.sidebar = ui.NewScrollState()
 	}
 	setOpen := func(id string, open bool) {
 		next := maps.Clone(prefs.Peek())
@@ -150,14 +152,21 @@ func (c *scopeView) sessionList() {
 		c.follow()
 	})
 	visible := func() []navigationRow { return tree.Get().visible(active.Get(), prefs.Get()) }
-	list := ui.List(visible, func(item navigationRow) string { return item.key }, func(item navigationRow, _ ui.ListRow) {
+	var list *ui.ListElement[navigationRow, string]
+	list = ui.List(visible, func(item navigationRow) string { return item.key }, func(item navigationRow, r ui.ListRow) {
 		if item.Session == nil {
-			item.projectHeader(func() { setOpen(strings.TrimPrefix(item.key, "project/"), !item.open) })
+			item.projectHeader(func() {
+				i := r.Index()
+				setOpen(strings.TrimPrefix(item.key, "project/"), !item.open)
+				if !item.open {
+					list.ScrollTo(i+1, 0)
+				}
+			})
 			return
 		}
 		c.sessionButton(item)
-	}).RowHeight(48).Header(func(item navigationRow) bool { return item.Session == nil }).KeepOffset(true).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-	list.Label("会话列表")
+	}).RowHeight(48).Header(func(item navigationRow) bool { return item.Session == nil }).KeepOffset(func() bool { return b.sidebar.Y() == 0 }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
+	list.Label("会话列表").TrackScroll(b.sidebar)
 	reveal := func(session *usage.Session) {
 		if session == nil {
 			return
@@ -169,13 +178,15 @@ func (c *scopeView) sessionList() {
 			}
 		}
 	}
-	reveal(c.selection.Peek().Session)
-	// Only an explicit return to live data repositions the sidebar.
-	ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
-		if f != (usage.Focus{}) || f == prev {
+	if initial && !b.revealLatest.Peek() {
+		reveal(c.selection.Peek().Session)
+	}
+	ui.Watch(b.revealLatest.Get, func(show, _ bool) {
+		if !show {
 			return
 		}
-		x := c.book.Peek().Resolve(f)
+		b.revealLatest.Set(false)
+		x := c.book.Peek().Resolve(usage.Focus{})
 		if x.Session != nil {
 			setOpen(x.Session.Home.ID, true)
 			reveal(x.Session)
@@ -214,7 +225,10 @@ func (c *scopeView) sessionButton(item navigationRow) {
 	b := ui.ButtonBase().Label("会话 "+full+" "+item.Tool.Name()+" "+stamp).Style(row, s.Height(46), s.Width(s.Fill), s.Padding(0, 10, 0, 28), s.Gap(8), s.Radius(8),
 		s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
 		Tooltip(item.Tool.Name() + " · " + full + "\n开始于 " + time.UnixMilli(item.First).Local().Format("2006/01/02 15:04:05") + "\n" + n + " · " + totalText(item.Metrics, number) + " tokens" + backgroundHint(item.Metrics)).
-		OnClick(func() { c.choose(usage.Focus{Scope: usage.Conversation, Session: item.ID}) })
+		OnClick(func() {
+			turn := c.browsing().answerView(item.ID).turn
+			c.choose(usage.Focus{Scope: usage.Conversation, Session: item.ID, Turn: turn})
+		})
 	b.Children(func() {
 		toolIcon(item.Tool, 24)
 		ui.Column().Style(equal, s.Gap(3)).Children(func() {

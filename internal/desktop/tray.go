@@ -186,14 +186,14 @@ func (v *view) panel() {
 					hint := coverage(d, usage.Report{Partial: c.selection.Get().Partial}, "")
 					if hint != "" {
 						dot(amber, 6)
-						action("部分数据", nil, quiet, func() { v.open(sources) }).Style(s.PaddingX(2), s.FontSize(12)).Label("数据来源").Tooltip(hint)
+						action("部分数据 · 查看来源", nil, quiet, func() { v.open(sources) }).Style(s.PaddingX(2), s.FontSize(12)).Label("数据来源").Tooltip(hint)
 						return
 					}
 				}
 				action("数据来源", sourceIcon, quiet, func() { v.open(sources) }).Style(s.PaddingX(3), s.FontSize(12))
 			})
 			ui.Spacer()
-			ui.ButtonBase().Label("打开面板").Style(quiet, s.TextColor(ink), s.Height(29), s.FontSize(12)).OnClick(func() { v.open(overview) }).Children(func() { ui.Text("打开面板"); icon(outIcon, 14) })
+			ui.ButtonBase().Label("打开面板").Style(quiet, s.TextColor(ink), s.Height(29), s.FontSize(12)).OnClick(func() { v.open(resumePage) }).Children(func() { ui.Text("打开面板"); icon(outIcon, 14) })
 		})
 	})
 }
@@ -228,7 +228,7 @@ func (d *desktop) installTray() error {
 	titleItem.Click = func(*mygo.MenuItem, *mygo.Window) { d.v.toggleSpeed() }
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		titleItem,
-		{Label: "打开 TokenDock", Click: func(*mygo.MenuItem, *mygo.Window) { d.show(overview) }},
+		{Label: "打开 TokenDock", Click: func(*mygo.MenuItem, *mygo.Window) { d.show(resumePage) }},
 		{Label: "数据来源", Click: func(*mygo.MenuItem, *mygo.Window) { d.show(sources) }},
 		{Label: "刷新记录", Click: func(*mygo.MenuItem, *mygo.Window) { d.worker.Submit(monitor.Command{Action: monitor.Refresh}) }},
 		mygo.Separator(),

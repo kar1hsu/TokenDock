@@ -77,7 +77,7 @@ func TestOverviewAndTrayUseSharedQuestion(t *testing.T) {
 	next.Recent = nil
 	next.Activity = &usage.Activity{Sessions: append([]usage.Session(nil), d.Activity.Sessions...), ByTool: d.Activity.ByTool, Total: d.Activity.Total}
 	v.apply(&next)
-	v.period.Set(2)
+	v.tabs[trends].setPeriod(2)
 	expect(usage.Latest, chosen.Total())
 	tap(t, tray, "全局")
 	expect(usage.Global, d.Activity.Total.Total())
@@ -140,6 +140,19 @@ func TestActivityScrollAndSelectionAcrossNewAnswer(t *testing.T) {
 	if sy < 615 || ay < 615 {
 		t.Fatal("did not reach bottom", sy, ay)
 	}
+	// Switching tabs while still following must restore the reader's
+	// position independently of the latest answer selected above.
+	clicks(t, main, "项目统计", "用量总览")
+	if rowY(t, main, sessionEnd) != sy || rowY(t, main, answerEnd) != ay || !main.HasText("回到最新") {
+		t.Fatal("following lost reading position")
+	}
+	tap(t, main, "展开项目 "+sessionEnd)
+	lastSession := d.Activity.Sessions[len(d.Activity.Sessions)-1]
+	main.Frame()
+	if r, ok := main.Find("会话 " + sessionEnd + " Codex " + localStamp(lastSession.Last)); !ok || r.Y+r.H > 713 {
+		t.Fatalf("opening last project did not reveal its first session %+v", r)
+	}
+	tap(t, main, "收起项目 "+sessionEnd)
 	tap(t, main, answerEnd)
 	pin := v.focus.Peek()
 	if pin.Turn != "q1" || !main.HasText("Project 00 · 第 1 问") {

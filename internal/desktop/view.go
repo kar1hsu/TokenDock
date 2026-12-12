@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"maps"
 	"runtime"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.3.0"
+const Version = "0.3.1"
 const (
 	overview = iota
 	trends
@@ -25,40 +24,39 @@ const (
 var sections = []string{"用量总览", "用量趋势", "模型分析", "项目统计", "数据来源"}
 
 type view struct {
-	live                 *ui.Signal[*monitor.Snapshot]
-	preview              *ui.Signal[*monitor.Snapshot]
-	page, period         *ui.Signal[int]
-	tool, model, project *ui.Signal[string]
-	confirm              *ui.Signal[usage.Tool]
-	editing              *ui.Signal[string]
-	aliasText            *ui.Signal[string]
-	errorText            *ui.Signal[string]
-	send                 func(monitor.Command) bool
-	choose               func(usage.Tool)
-	open                 func(int)
-	quit                 func()
-	hideSpeed            *ui.Signal[bool]
-	toggleSpeed          func()
-	focus, sampleFocus   *ui.Signal[usage.Focus]
-	openProjects         *ui.Signal[map[string]bool]
-	onFocus              func(usage.Scope, usage.Scope)
+	live    *ui.Signal[*monitor.Snapshot]
+	preview *ui.Signal[*monitor.Snapshot]
+	*browsing
+	saved                  *browsing
+	page                   *ui.Signal[int]
+	sourceBack, sampleBack int
+	errorText              *ui.Signal[string]
+	send                   func(monitor.Command) bool
+	choose                 func(usage.Tool)
+	open                   func(int)
+	quit                   func()
+	hideSpeed              *ui.Signal[bool]
+	toggleSpeed            func()
+	focus, sampleFocus     *ui.Signal[usage.Focus]
+	onFocus                func(usage.Scope, usage.Scope)
 }
 
 func newView() *view {
 	v := &view{
-		openProjects: ui.NewSignalFunc(map[string]bool{}, maps.Equal[map[string]bool, map[string]bool]),
-		hideSpeed:    ui.NewSignal(false),
-		focus:        ui.NewSignal(usage.Focus{}), sampleFocus: ui.NewSignal(usage.Focus{}),
+		browsing:  newBrowsing(),
+		hideSpeed: ui.NewSignal(false),
+		focus:     ui.NewSignal(usage.Focus{}), sampleFocus: ui.NewSignal(usage.Focus{}),
 		live: ui.NewSignal[*monitor.Snapshot](nil), preview: ui.NewSignal[*monitor.Snapshot](nil),
-		page: ui.NewSignal(overview), period: ui.NewSignal(livePeriod), tool: ui.NewSignal("全部工具"), model: ui.NewSignal("全部模型"), project: ui.NewSignal("全部项目"),
-		confirm: ui.NewSignal(usage.Tool("")), editing: ui.NewSignal(""), aliasText: ui.NewSignal(""), errorText: ui.NewSignal(""),
+		page: ui.NewSignal(overview), errorText: ui.NewSignal(""),
 	}
 	v.open = v.navigate
 	return v
 }
 
 func (v *view) apply(snap *monitor.Snapshot) {
-	if v.live.Peek() == nil && !snap.HasSources() {
+	if previous := v.live.Peek(); previous != nil {
+		v.liveBrowsing().reconcile(previous, snap)
+	} else if !snap.HasSources() {
 		v.page.Set(sources)
 	}
 	if f := v.focus.Peek(); f.Session != "" {
@@ -81,48 +79,24 @@ func (v *view) current() *monitor.Snapshot {
 	return v.live.Get()
 }
 
-func (v *view) submit(c monitor.Command) {
+func (v *view) submit(c monitor.Command) bool {
 	if v.preview.Peek() != nil || v.send == nil {
-		return
+		return false
 	}
 	v.errorText.Set("")
 	if !v.send(c) {
 		v.errorText.Set("仍在处理上一项操作，请稍后重试")
+		return false
 	}
+	return true
 }
 
 func (v *view) refresh() { v.submit(monitor.Command{Action: monitor.Refresh}) }
-
-func (v *view) reset() {
-	v.tool.Set("全部工具")
-	v.project.Set("全部项目")
-	v.model.Set("全部模型")
-}
-
-func (v *view) navigate(p int) {
-	v.confirm.Set("")
-	v.editing.Set("")
-	v.errorText.Set("")
-	if p == sources && v.preview.Peek() != nil {
-		v.reset()
-		v.preview.Set(nil)
-	}
-	v.page.Set(p)
-}
-
-func (v *view) sample() {
-	v.reset()
-	v.period.Set(livePeriod)
-	v.sampleFocus.Set(usage.Focus{})
-	v.preview.Set(demo(time.Now()))
-	v.navigate(overview)
-}
 
 func (v *view) main() {
 	c := ui.Current()
 	c.Root().Style(s.Background(paper), s.TextColor(ink), s.FontSize(13))
 	ui.Shortcut(ui.Cmd, ui.KeyR, v.refresh)
-	ui.Shortcut(0, ui.KeyEscape, func() { v.editing.Set(""); v.confirm.Set("") })
 	size := c.Size()
 	ui.Column().Style(fill).Children(func() {
 		v.toolbar()
@@ -142,7 +116,12 @@ func (v *view) main() {
 					})
 				}
 			})
-			ui.DynamicOn(v.page.Get, func(page int) {
+			type route struct {
+				page    int
+				preview bool
+			}
+			ui.DynamicOn(func() route { return route{v.page.Get(), v.preview.Get() != nil} }, func(route route) {
+				page := route.page
 				if page == overview {
 					v.activityPage()
 					return
@@ -186,23 +165,13 @@ func (v *view) toolbar() {
 			return s.PaddingRight(max(17, bar.Get().Right+10))
 		})).Children(func() {
 			ui.Box().DragWindow().Style(grow, s.Height(s.Fill))
-			ui.Dynamic(func() {
-				snap := v.live.Get()
-				if snap == nil {
-					return
-				}
-				if v.preview.Get() != nil {
-					action("退出示例", closeIcon, quiet, func() { v.navigate(sources) }).Style(s.TextColor(accent), s.Background(tint), s.Height(28))
-					return
-				}
-				if snap.HasSources() {
-					if size.Get().Width > 960+bar.Get().Right {
-						text, color, hint := summaryState(snap)
-						a := ui.ButtonBase().Style(row, s.Gap(6), s.PaddingX(5), s.Height(28), s.Radius(6), s.Hover(s.Background(subtle))).Label("查看来源状态").Tooltip(hint).OnClick(func() { v.navigate(sources) })
-						a.Children(func() { dot(color, 6); word(text, 12, s.Regular, muted) })
-					}
+			ui.Show(func() bool { return v.preview.Get() != nil }, func() {
+				action("退出示例", closeIcon, quiet, v.exitSample).Style(s.TextColor(accent), s.Background(tint), s.Height(28))
+			}, func() {
+				ui.Show(func() bool { d := v.live.Get(); return d != nil && d.HasSources() }, func() {
+					ui.Show(func() bool { return size.Get().Width > 960+bar.Get().Right }, v.sourceStatus)
 					iconAction("刷新", refreshIcon, v.refresh)
-				}
+				})
 			})
 			v.more()
 		})
@@ -220,7 +189,7 @@ func summaryState(snap *monitor.Snapshot) (string, s.Color, string) {
 	if hint := coverage(snap, today(snap), ""); hint != "" {
 		return "部分数据", amber, hint + "  " + snap.Time.Format("15:04") + " 更新"
 	}
-	return snap.Time.Format("15:04") + " 更新", turquoise, "已更新本地用量，点击管理来源"
+	return snap.Time.Format("15:04") + " 更新", turquoise, "已更新本地用量，点击查看来源状态"
 }
 
 func (v *view) more() {

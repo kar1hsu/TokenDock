@@ -62,6 +62,11 @@ JOIN sources s ON s.tool=m.tool AND s.enabled=1
 LEFT JOIN aliases a ON a.id=m.project_id
 WHERE m.winner=1 AND NOT EXISTS(SELECT 1 FROM links l WHERE l.turn_id=m.turn_id) ORDER BY 1`
 
+// GroupID is the report key of the directory with its current alias.
+func (a Alias) GroupID() string {
+	return namedProject(a.Project, a.Title).ID
+}
+
 func namedProject(project usage.Project, alias string) usage.Project {
 	if alias != "" {
 		return usage.Project{ID: "alias/" + alias, Name: alias}
