@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS events_date ON events(at);
 CREATE INDEX IF NOT EXISTS events_tool_date ON events(tool,at);
 CREATE INDEX IF NOT EXISTS modern_turns ON events(turn_id) WHERE tool='codex' AND legacy=0;
+CREATE TABLE IF NOT EXISTS message_times(
+ tool TEXT NOT NULL, file_id TEXT NOT NULL, message_id TEXT NOT NULL, turn_id TEXT NOT NULL, at INTEGER NOT NULL,
+ elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>0), content_tokens INTEGER NOT NULL CHECK(content_tokens>0),
+ model TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL,
+ PRIMARY KEY(tool,file_id,message_id),
+ FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS message_times_date ON message_times(at);
 CREATE TABLE IF NOT EXISTS generation_times(
  tool TEXT NOT NULL, file_id TEXT NOT NULL, event_id TEXT NOT NULL, elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>0),
  PRIMARY KEY(tool,file_id,event_id),
@@ -212,7 +220,7 @@ func (s *Store) Aliases(ctx context.Context) ([]Alias, error) {
 const eligible = `WITH eligible AS (
         SELECT e.*, ROW_NUMBER() OVER (PARTITION BY tool,event_id
           ORDER BY rank DESC, at DESC, output DESC, file_id) AS winner
-        FROM events e WHERE at>=? AND at<?
+        FROM events e WHERE at>=?1 AND at<?2
         AND (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
             WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id))
     ) `
@@ -233,14 +241,28 @@ func namedProject(project usage.Project, alias string) usage.Project {
 // Recent retains response timestamps without request, session or file IDs.
 // Paused sources are still part of history, but never part of a live rate.
 func (s *Store) Recent(ctx context.Context, now time.Time) ([]usage.Sample, error) {
-	rows, err := s.db.QueryContext(ctx, eligible+`
+	rows, err := s.db.QueryContext(ctx, eligible+`, messages AS (
+		SELECT m.*,ROW_NUMBER() OVER (PARTITION BY tool,message_id ORDER BY at DESC,
+			(project_id<>'') DESC,(model<>'') DESC,file_id) AS winner
+		FROM message_times m WHERE at>=?1 AND at<?2
+	)
 		SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
-			e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0)
+			e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0
 		FROM eligible e
 		JOIN sources s ON s.tool=e.tool AND s.enabled=1
 		LEFT JOIN aliases a ON a.id=e.project_id
 		LEFT JOIN generation_times g ON (g.tool,g.file_id,g.event_id)=(e.tool,e.file_id,e.event_id)
-		WHERE e.winner=1 ORDER BY e.at`, now.Add(-usage.RateHistory).UnixMilli()+1, now.UnixMilli()+1)
+            -- A recovered message can precede the original 0.1.1 estimate by a
+            -- minute boundary. Do not show that turn's estimate a second time.
+            AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.turn_id=e.turn_id AND m.turn_id<>'')
+		WHERE e.winner=1
+		UNION ALL
+		SELECT m.at,m.tool,m.model,m.project_id,m.project_name,COALESCE(a.title,''),
+			0,0,0,0,0,0,0,m.elapsed_ms,m.content_tokens
+		FROM messages m
+		JOIN sources s ON s.tool=m.tool AND s.enabled=1
+		LEFT JOIN aliases a ON a.id=m.project_id
+		WHERE m.winner=1 ORDER BY 1`, now.Add(-usage.RateHistory).UnixMilli()+1, now.UnixMilli()+1)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +271,7 @@ func (s *Store) Recent(ctx context.Context, now time.Time) ([]usage.Sample, erro
 	for rows.Next() {
 		var a string
 		var v usage.Sample
-		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &a, &v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS); err != nil {
+		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &a, &v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS, &v.MessageTokens); err != nil {
 			return nil, err
 		}
 		v.Project = namedProject(v.Project, a)

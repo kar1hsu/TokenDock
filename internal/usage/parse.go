@@ -81,12 +81,16 @@ func timestamp(s string) int64 {
 
 func (p *Parser) Parse(line []byte) (*Event, error) {
 	p.Timing = nil
+	p.Message = nil
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil, nil
 	}
 	switch p.Tool {
 	case Codex:
+		if bytes.Contains(line, []byte("item_completed")) && bytes.Contains(line, []byte("content_token_count")) && p.messageTiming(line) {
+			return nil, nil
+		}
 		p.rejectToolActivity(line)
 		event, err := p.codex(line)
 		if err != nil {

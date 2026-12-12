@@ -4,23 +4,26 @@ import "time"
 
 // We have log timestamps, not the client's token stream. Consumption counts
 // observed inputs (including cached tokens) plus outputs in (now-60s, now].
-// A model rate can only be inferred from a timed, single-response turn.
+// Message clocks and the older single-response approximation are separate
+// measurements. Prefer native message clocks whenever a bucket has them.
 const RatePoints = 15
 const RateHistory = RatePoints * time.Minute
 
 type Sample struct {
 	Record
-	GenerationMS int64
+	GenerationMS  int64
+	MessageTokens int64 // positive for a speed-only item, never consumption
 }
 
 type Rate struct {
 	Counts
 	Responses, Timed int
+	FromMessages     bool
 	generated, ms    int64
 }
 
-// Generation is weighted by time across eligible responses. The first token
-// arrived before the interval that we measure, so only N-1 tokens remain.
+// Generation is time weighted. A message spans its own start and completion.
+// The fallback begins at the first token, leaving only N-1 tokens to count.
 func (r Rate) Generation() (float64, bool) {
 	if r.ms <= 0 || r.generated <= 0 {
 		return 0, false
@@ -28,9 +31,21 @@ func (r Rate) Generation() (float64, bool) {
 	return float64(r.generated) * 1000 / float64(r.ms), true
 }
 func (r *Rate) add(v Sample) {
+	if v.MessageTokens > 0 {
+		if v.GenerationMS > 0 {
+			if !r.FromMessages {
+				r.FromMessages = true
+				r.Timed, r.generated, r.ms = 0, 0, 0
+			}
+			r.Timed++
+			r.generated += v.MessageTokens
+			r.ms += v.GenerationMS
+		}
+		return
+	}
 	r.Counts = r.Counts.Plus(v.Counts)
 	r.Responses++
-	if !v.Partial && v.GenerationMS > 0 && v.Output > 1 {
+	if !r.FromMessages && !v.Partial && v.GenerationMS > 0 && v.Output > 1 {
 		r.Timed++
 		r.ms += v.GenerationMS
 		r.generated += v.Output - 1

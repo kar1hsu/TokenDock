@@ -91,14 +91,22 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 	if notify != nil {
 		notify(p)
 	}
+	// Message clocks are only useful to the live chart. Bound the index
+	// even for users who keep years of rollouts.
+	since := time.Now().Add(-usage.RateHistory)
+	if t == usage.Codex {
+		if _, err := s.db.ExecContext(ctx, "DELETE FROM message_times WHERE at<=?", since.UnixMilli()); err != nil {
+			return p, err
+		}
+	}
 	for _, item := range files {
 		if err := ctx.Err(); err != nil {
 			return p, err
 		}
 		prev, exists := old[item.id]
 		delete(old, item.id)
-		if !exists || prev.version != parserVersion || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
-			if err := s.readFile(ctx, item, prev); err != nil {
+		if !exists || !prev.compatible(t) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() || prev.needsMessageTimes(item, since) {
+			if err := s.readFile(ctx, item, prev, since); err != nil {
 				if ctx.Err() != nil {
 					return p, ctx.Err()
 				}
@@ -160,7 +168,7 @@ ON CONFLICT(tool,file_id,event_id) DO UPDATE SET
  reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial
  WHERE (excluded.rank,excluded.at,excluded.output)>=(events.rank,events.at,events.output)`
 
-func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) error {
+func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, since time.Time) error {
 	root, err := os.OpenRoot(item.root.Path)
 	if err != nil {
 		return err
@@ -184,7 +192,9 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		return err
 	}
 	plain := !strings.HasSuffix(item.rel, ".zst")
-	resume := plain && prev.version == parserVersion && size > prev.size && prev.offset <= prev.size && prev.offset >= 0
+	backfill := prev.needsMessageTimes(item, since)
+	unchanged := size == prev.size && item.info.ModTime().UnixNano() == prev.modified
+	resume := plain && prev.compatible(item.root.Tool) && (size > prev.size || backfill && unchanged) && prev.offset <= prev.size && prev.offset >= 0
 	parser := usage.Parser{Tool: item.root.Tool, Salt: s.salt, Cursor: usage.Cursor{Session: item.session}}
 	if resume {
 		oldSig, err := prefixSignature(f, prev.size)
@@ -214,7 +224,11 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		if _, err = tx.ExecContext(ctx, "DELETE FROM files WHERE tool=? AND file_id=?", tool, item.id); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO files VALUES(?,?,0,0,0,X'','{}',0,?)`, tool, item.id, parserVersion); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO files VALUES(?,?,0,0,0,X'','{}',0,?)`, tool, item.id, fileVersion(tool)); err != nil {
+			return err
+		}
+	} else if backfill {
+		if err := recoverMessages(ctx, tx, f, item.id, offset, parser, since); err != nil {
 			return err
 		}
 	}
@@ -233,6 +247,9 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		if err != nil {
 			issues++
 			return nil
+		}
+		if m := parser.Message; m != nil && m.At > since.UnixMilli() {
+			return saveMessage(ctx, tx, item.id, m)
 		}
 		if timing := parser.Timing; timing != nil {
 			_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO generation_times(tool,file_id,event_id,elapsed_ms) VALUES(?,?,?,?)`,
@@ -267,8 +284,8 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 			return io.ErrUnexpectedEOF
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE files SET size=?,modified=?,consumed=?,signature=?,cursor=?,issues=?
-      WHERE tool=? AND file_id=?`, size, item.info.ModTime().UnixNano(), offset, []byte(sig), string(data), issues, tool, item.id)
+	_, err = tx.ExecContext(ctx, `UPDATE files SET size=?,modified=?,consumed=?,signature=?,cursor=?,issues=?,version=?
+      WHERE tool=? AND file_id=?`, size, item.info.ModTime().UnixNano(), offset, []byte(sig), string(data), issues, fileVersion(tool), tool, item.id)
 	if err != nil {
 		return err
 	}

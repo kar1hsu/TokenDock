@@ -108,6 +108,8 @@ type Parser struct {
 	// Timing may accompany a completion record without an additional
 	// accounting event. It is valid until the next call to Parse.
 	Timing *Timing
+	// Message is a speed observation, never an additional accounting event.
+	Message *MessageTiming
 }
 
 func Digest(salt string, fields ...string) string {

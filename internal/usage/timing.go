@@ -3,8 +3,64 @@ package usage
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 )
+
+// A completed assistant message has its own clock. A turn may contain
+// several such messages interleaved with reasoning and tool execution.
+// Its native content token count is already included in the usage ledger.
+type MessageTiming struct {
+	ID, Turn           string
+	At, Millis, Tokens int64
+	Model              string
+	Project            Project
+}
+
+func (p *Parser) messageTiming(line []byte) bool {
+	var l struct {
+		Type      string `json:"type"`
+		Timestamp string `json:"timestamp"`
+		Payload   struct {
+			Type   string `json:"type"`
+			TurnID string `json:"turn_id"`
+			Item   struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			} `json:"item"`
+			Start  int64 `json:"started_at_ms"`
+			End    int64 `json:"completed_at_ms"`
+			Tokens int64 `json:"content_token_count"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &l) != nil || l.Type != "event_msg" || l.Payload.Type != "item_completed" {
+		return false
+	}
+	v := l.Payload
+	if v.Item.Type != "AgentMessage" || v.Tokens <= 0 || v.Tokens >= 1<<50 || v.Start <= 0 || v.End <= v.Start {
+		return true
+	}
+	at := timestamp(l.Timestamp)
+	elapsed := v.End - v.Start
+	if at == 0 || v.End > at+1000 || v.End < at-60000 || elapsed < 100 || elapsed > 24*60*60*1000 {
+		return true
+	}
+	id := Digest(p.Salt, "codex-message", v.Item.ID)
+	if v.Item.ID == "" {
+		id = Digest(p.Salt, "codex-interval", strconv.FormatInt(v.Start, 10), strconv.FormatInt(v.End, 10))
+	}
+	m := &MessageTiming{ID: id, At: v.End, Millis: elapsed, Tokens: v.Tokens}
+	if v.TurnID != "" {
+		m.Turn = Digest(p.Salt, p.Cursor.Session, v.TurnID)
+	}
+	if m.Turn == "" || p.Cursor.Turn == "" || p.Cursor.Turn == p.Cursor.Session || m.Turn == p.Cursor.Turn {
+		m.Model, m.Project = p.Cursor.Model, p.Cursor.Project
+		// Never also assign the duration of the whole turn to the response.
+		p.Cursor.Window = nil
+	}
+	p.Message = m
+	return true
+}
 
 // An unfamiliar optional total can disqualify the time estimate, but
 // must not discard a valid per-response token count.
@@ -22,8 +78,8 @@ func (t turnTotals) matches(count Counts) bool {
 	return ok && total.Input == count.Input && total.Output == count.Output
 }
 
-// Codex exposes turn time, not a duration per model call. Narrow the
-// estimate to one observed response with no intervening tools. Keep only
+// Without a message clock, narrow the turn-based estimate to one
+// observed response with no intervening tools. Keep only
 // hashed keys, counts and millisecond timestamps in the incremental cursor.
 type TurnWindow struct {
 	Turn               string
