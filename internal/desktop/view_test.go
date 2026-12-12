@@ -43,14 +43,20 @@ func TestBrand(t *testing.T) {
 		if _, _, _, a := img.At(24, 24).RGBA(); a == 0 {
 			t.Fatalf("missing icon, template %v", template)
 		}
+		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+			t.Fatalf("opaque tray background, template %v", template)
+		}
 		if template {
+			if _, _, _, a := img.At(24, 14).RGBA(); a != 0 {
+				t.Fatal("template must preserve holes in the glyph")
+			}
 			snapshot(t, "template", img)
 		} else {
 			snapshot(t, "badge", img)
 		}
 	}
 	if os.Getenv("TOKENDOCK_SNAPSHOTS") != "" {
-		snapshot(t, "icon", ui.Render(func() { brand(256) }, 256, 256, 4))
+		snapshot(t, "icon", brandImage(256, 4))
 	}
 }
 

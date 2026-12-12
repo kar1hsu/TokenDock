@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"fmt"
+	"image"
 	"image/png"
 	"runtime"
 
@@ -13,16 +14,22 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-// Render the same glyph used by the sidebar. macOS tints a monochrome
-// template, while Windows needs a badge visible on either taskbar theme.
+func brandImage(size int, scale float32) *image.RGBA {
+	return ui.Render(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		brand(size)
+	}, size, size, scale)
+}
+
+// macOS tints the opacity mask. A normal, opaque window background here
+// would turn the whole icon into a solid square.
 func trayImage(template bool) []byte {
-	img := ui.Render(func() {
-		if template {
-			ui.Box().Style(centered, fill, s.TextColor(s.Hex("#000000"))).Children(func() { icon(stackIcon, 24) })
-		} else {
-			brand(24)
-		}
-	}, 24, 24, 2)
+	var img *image.RGBA
+	if template {
+		img = stackIcon.Image(48, 48, nil)
+	} else {
+		img = brandImage(24, 2)
+	}
 	var b bytes.Buffer
 	_ = png.Encode(&b, img)
 	return b.Bytes()
