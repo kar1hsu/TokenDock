@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <code>v0.3.2 开发版</code> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>本地只读</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2"><code>v0.3.2</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>本地只读</code>
 </p>
 
 <p align="center">
   <a href="README.en.md">English</a> &nbsp;·&nbsp;
-  <a href="#快速开始">快速开始</a> &nbsp;·&nbsp;
+  <a href="#快速开始">下载与上手</a> &nbsp;·&nbsp;
   <a href="docs/guide.md">使用指南</a> &nbsp;·&nbsp;
   <a href="docs/pricing.md">计价规则</a> &nbsp;·&nbsp;
   <a href="docs/development.md">构建与测试</a>
@@ -35,13 +35,26 @@ TokenDock 是一款常驻 **macOS 菜单栏和 Windows 托盘** 的 AI 编程用
 
 ## 快速开始
 
-当前为开发版。使用 Go 1.27.3 或更高版本，在 macOS 或 Windows 上从源码启动。
+| 系统 | 安装包 | 便携版 |
+| --- | --- | --- |
+| macOS 13+ · Apple Silicon 与 Intel | [通用版 DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64.zip) |
+
+[发布说明](https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2) · [SHA-256 校验值](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/SHA256SUMS.txt)
+
+macOS 版本采用临时签名，尚未公证。Windows 版本未签名。两者都可能触发系统安全提示。使用便携版时，请先完整解压 ZIP，再运行 `TokenDock.exe`。
+
+<details>
+<summary>从源码运行（需要 Go 1.27.3 或更高版本）</summary>
 
 ```sh
 git clone https://github.com/kar1hsu/TokenDock.git
 cd TokenDock
 go run -tags mygo_nowebview ./cmd/tokendock
 ```
+
+</details>
 
 1. **先看示例**。首次启动选择[查看示例](docs/images/first-launch.png)，无需授权。本文截图均使用合成数据。
 2. **选择来源**。在「来源」中开启需要的工具，或选择自己的日志目录。所有来源默认关闭。
