@@ -111,9 +111,18 @@ func (r Root) Allow(rel string, dir bool) bool {
 		return strings.HasPrefix(name, "rollout-") && (strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.zst"))
 	case usage.Claude:
 		if dir {
-			return len(parts) <= 12
+			// Clients store subagents either immediately in the project
+			// or one level below it in a directory named for a session.
+			return len(parts) <= 2 || len(parts) == 3 && name == "subagents"
 		}
-		return len(parts) >= 2 && strings.HasSuffix(name, ".jsonl") && name != "history.jsonl" && name != "auth.jsonl"
+		if !strings.HasSuffix(name, ".jsonl") {
+			return false
+		}
+		switch strings.ToLower(name) {
+		case "auth.jsonl", "history.jsonl", "credentials.jsonl", "settings.jsonl", "config.jsonl":
+			return false
+		}
+		return len(parts) == 2 || (len(parts) == 3 || len(parts) == 4) && parts[len(parts)-2] == "subagents" && strings.HasPrefix(name, "agent-")
 	case usage.Gravity:
 		if len(parts) > 4 || len(parts) > 1 && parts[1] != ".system_generated" || len(parts) > 2 && parts[2] != "logs" {
 			return false

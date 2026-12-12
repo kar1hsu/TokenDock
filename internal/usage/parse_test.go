@@ -93,3 +93,32 @@ func TestReport(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingHoursAndExplicitZero(t *testing.T) {
+	now := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC)
+	r := Filter{Days: Today}.Report([]Bucket{
+		{Tool: Codex, Day: "2026-12-12", Hour: 1},
+		{Tool: Codex, Day: "2026-12-12", Hour: 24, Counts: Counts{Input: 42}},
+	}, now)
+	if r.Recorded[0] || !r.Recorded[1] || r.Total() != 0 || len(r.ByTool) != 1 {
+		t.Fatalf("zero and unreported hours not distinct: %+v", r)
+	}
+}
+
+func TestConservativeCounters(t *testing.T) {
+	for _, tc := range []struct {
+		tool Tool
+		line string
+	}{
+		{Codex, `{"type":"token_usage_record","payload":{"response_id":"r","usage":{"input_tokens":3,"cached_input_tokens":4,"output_tokens":1}}}`},
+		{Codex, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":300,"output_tokens":50}}}}`},
+		{Gravity, `{"type":"PLANNER_RESPONSE","status":"DONE","step_index":2,"input_tokens":5,"output_tokens":4,"cache_read_tokens":3,"total_tokens":100}`},
+		{Claude, `{"type":"assistant","message":{"id":"a","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":9223372036854775807}}}`},
+	} {
+		p := Parser{Tool: tc.tool, Cursor: Cursor{Session: "abc"}}
+		e, err := p.Parse([]byte(`{"timestamp":"2026-12-11T16:00:00Z",` + tc.line[1:]))
+		if e != nil || err != ErrIncomplete {
+			t.Errorf("expected a gap for %s, got %+v and %v", tc.tool, e, err)
+		}
+	}
+}

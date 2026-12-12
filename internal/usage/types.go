@@ -189,6 +189,7 @@ type Filter struct {
 type Report struct {
 	Counts
 	Slots     []Counts
+	Recorded  []bool
 	ByTool    map[Tool]Counts
 	ByModel   map[string]Counts
 	ByProject map[Project]Counts
@@ -203,7 +204,7 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 	if f.Days == Today {
 		slots = 24
 	}
-	r := Report{Slots: make([]Counts, slots), ByTool: make(map[Tool]Counts), ByModel: make(map[string]Counts), ByProject: make(map[Project]Counts)}
+	r := Report{Slots: make([]Counts, slots), Recorded: make([]bool, slots), ByTool: make(map[Tool]Counts), ByModel: make(map[string]Counts), ByProject: make(map[Project]Counts)}
 	days := map[string]int{}
 	for i := 0; i < int(f.Days); i++ {
 		days[now.AddDate(0, 0, -i).Format(time.DateOnly)] = int(f.Days) - 1 - i
@@ -219,6 +220,7 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 			}
 			ix = b.Hour
 		}
+		r.Recorded[ix] = true
 		r.Slots[ix] = r.Slots[ix].Plus(b.Counts)
 		r.Counts = r.Counts.Plus(b.Counts)
 		r.ByTool[b.Tool] = r.ByTool[b.Tool].Plus(b.Counts)

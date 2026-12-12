@@ -72,6 +72,9 @@ func trend(r usage.Report, days usage.Interval, now time.Time) {
 					chart.Rect(band, y.Span(float64(v[j]), float64(v[j+1]))).Style(s.Background(color), s.Radius(radius, radius, 0, 0))
 				}
 				hint := fmt.Sprintf("%s   ·   %s tokens\n输入 %s   其中缓存 %s\n输出 %s   其中推理 %s", labels[i], number(c.Total()), number(c.Input), breakdown(c.Read, c.Missing&usage.NoRead != 0, number), number(c.Output), breakdown(c.Reason, c.Missing&usage.NoReason != 0, number))
+				if !r.Recorded[i] {
+					hint = labels[i] + "   ·   暂无可核算记录"
+				}
 				chart.Rect(band, chart.Span{Lo: 0, Hi: 1}).Label(hint).Tooltip(hint).Style(s.Radius(4), s.Hover(s.Background(ink.Alpha(.055))))
 			}
 		}).Label("按时间统计的输入、缓存与输出").Style(s.Height(166))
