@@ -1,10 +1,10 @@
 # TokenDock 本地数据来源与统计口径
 
-本页是[技术选型建议](technical-selection.md)的附件。列出的目录供用户选择，格式依据公开资料整理，仍需按客户端版本核验。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
+本页记录 [TokenDock](../README.md) 0.3.2 的本地采集规则。列出的目录供用户选择，格式依据公开资料整理，用合成日志验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
 
 ## 统一统计口径
 
-**面板显示本机已记录的 Token 总量，包含缓存命中的输入。** 每次模型响应只计一次。输入总量加输出总量得到处理量，缓存读写和推理作为其中的明细展示。不同模型的分词方式和计费规则各异，合计只反映记录量，不能换算成订阅额度、账单或统一工作量。
+**面板显示本机已记录的 Token 总量，包含缓存命中的输入。** 每次模型响应只计一次。输入总量加输出总量得到处理量，缓存读写和推理作为其中的明细展示。缓存命中率按缓存读取量除以输入量计算。缺失可选明细时用“—”表示，只有部分记录提供了明细时用“≥”表示已知下限。不同模型的分词方式和计费规则各异，合计只反映记录量，不能换算成订阅额度、账单或统一工作量。
 
 | 来源 | 用户可授权的本地范围 | 计入依据 |
 | --- | --- | --- |
@@ -12,38 +12,139 @@
 | Claude Code | `~/.claude/projects/` 下的会话和子代理 `.jsonl` | 有效的 `assistant` 消息及其最终 `message.usage` |
 | Google Antigravity App、IDE、CLI | `~/.gemini/` 下分别为 `antigravity`、`antigravity-ide`、`antigravity-cli`，只匹配下文的会话日志 | 有明确用量、格式已经核实的模型步骤，按客户端标注覆盖情况 |
 
+## 会话与问答
+
+应用默认打开实时趋势。总览和菜单栏默认跟随最近一次可识别的问答。每条用量先按响应标识去重，再按 **工具、会话、问答** 归集。一次问答从一次用户输入发起，可有多次模型请求和工具执行。记录时间只影响排序与速度计算，跨日也不会拆开问答。同一秒内不同会话、不同问答的记录独立核算。新记录只要属于同一问，就会补入相应明细。
+
+| 来源 | 会话和问答边界 |
+| --- | --- |
+| Codex | 以 `session_meta` 的 `id` 区分实际线程，以 `turn_id` 关联该线程的任务、计时和响应。后台线程按已确认的归属并入主会话。新任务缺少标识时清除上一问的上下文。 |
+| Claude Code | 按 `sessionId` 区分会话，优先使用[`promptId`](https://github.com/weirdgiraffe/claude-code-sessions-explorer/blob/main/docs/JSONL-SCHEMA.md)。缺失时使用用户输入的 `uuid`。工具返回、元数据和压缩摘要不另开一问。 |
+| Antigravity | 以客户端目录和会话目录区分会话，以 [`USER_INPUT` 步骤](https://github.com/google-antigravity/antigravity-cli/issues/794)的 `step_index` 标记新问答。后续带明确用量的模型步骤计入该问。 |
+
+无法取得会话标识时，Codex 和 Claude Code 使用日志文件名的本机加盐摘要作备用标识。缺少可靠问答边界的记录只计入会话和全局合计，页面单列未归属数量。逐问对比每组最多 8 问，切换组别只改变图中显示的问答。清除来源会移除相关会话和问答，解除对它们的固定选择。
+
+### 项目与会话
+
+总览按**项目 → 会话 → 问答（模型）**浏览。参考 [CC Switch 的项目分组](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src/components/sessions/utils.ts#L218-L281)，同一工作目录下的不同工具可以放在一组。项目和组内会话都按最近活动排序，「未归属项目」排在最后。相同文件夹名、不同目录仍分组展示。Windows 盘符路径忽略大小写和分隔符差异。已有项目别名也用于导航。
+
+- [Codex](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src-tauri/src/session_manager/providers/codex.rs#L2049-L2066) 使用主线程首个有效 `session_meta.payload.cwd`。形如 `Documents/Codex/YYYY-MM-DD/<目录>` 的独立聊天，按各自的 `Documents/Codex` 归入「Codex 聊天」。
+- [Claude Code](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src-tauri/src/session_manager/providers/claude.rs#L285-L292) 使用用户输入或助手用量记录里的首个有效 `cwd`。只有明确的 `relocated` 事件更改归属，以最后一条有效的 `relocatedCwd` 为准。
+- Antigravity 只看已授权 transcript 的用户输入和可核算模型步骤中的 `cwd`。无目录时保留在「未归属项目」，不读取私有数据库，不用模型名推测项目。
+- 缺少会话目录时，回退到最早一条带项目的前台记录。项目只决定会话在左侧的位置。会话内切换目录或模型不拆分问答，右侧每问列出实际记录的前台模型。项目统计仍按各条用量自身的工作目录汇总。
+- 同一项目、同一工具、同一分钟内有多个会话时，列表显示本机短编号。短编号来自加盐摘要，不参与归组。
+
+### Codex 审批与子任务
+
+[Codex 线程元数据](https://github.com/openai/codex/blob/main/codex-rs/thread-store/src/types.rs)区分线程、共享会话和父线程。TokenDock 保留每个线程的独立去重标识和累计基线，在展示时按以下规则归组。
+
+- 优先根据 `parent_thread_id`、旧版 `source.subagent.thread_spawn.parent_thread_id` 或明确的后台线程类型识别子任务。使用共享的 `session_id` 定位主会话，缺失时采用已知父线程。独立分叉的 `forked_from_id`、同名项目或相近时间都不会单独触发合并。
+- 按 `root_turn_id` 查找主问答。多次审批只增加对应问答的输入和输出，用户仍只提了一问。总览和托盘的「其中后台」是总量的子集。费用逐条计算并归入对应问答，生成速度只使用前台回复的计时。晚到的后台记录不会改变主问答的模型和排序。
+- 无法确认主问答、关联冲突或主记录尚未到达时，后台用量只计入会话和全局。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+
+## 速度口径
+
+| 指标 | 计算与显示 |
+| --- | --- |
+| 生成速度 `tok/s` | 每问优先使用已完成回复的内容 Token 与对应生成时长。会话和全局按可用样本的总 Token 除以总生成秒数。仅有整轮耗时不足以计算生成速度。 |
+| [预估费用](pricing.md) | 按去重后每条响应的模型与缓存明细查本地价表，再按所选范围相加。未定价记录仍计入用量，按天、工具、模型、项目或问答查看时都沿用该记录的金额。 |
+| 实际用量 `tok` | 全部已知输入和输出。缺时长时仍保留用量，缺少输出则注明部分数据。没有相应用量记录时等待日志写入。 |
+
+Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开始和结束时间。Claude Code 用可识别的用户输入时间到最终停止响应时间。完整问答耗时可以包含工具执行与等待。耗时不足 100 毫秒、未完成、缺乏计时或用量尚不完整的问答不显示该时长。Antigravity 当前支持的日志只有步骤创建时间，无法可靠获得整轮完成耗时。没有同一问的生成计时就显示「未计时」，不会借用其他回答的生成速度。
+
+会话与全局的多问统计在生成速度提示中说明有计时的问答数。一次问答即使产生多条有计时的回复也只算一问。每条可计时回复仍按各自时长参与加权。另在费用提示中列出已定价用量记录数。未归属问答的记录不增加问数，后台响应计入费用，不影响前台测速。
+
+### 优先使用 Codex 的回复计时
+
+[消息完成事件](https://github.com/openai/codex/blob/640a5d9e2442628656617620ff45059c2c2aacc2/codex-rs/protocol/src/protocol.rs#L2264-L2280)中的 `content_token_count` 是客户端提供的回复内容 Token 数，可能包括结尾标记。只接受 `event_msg → item_completed → AgentMessage`，按会话和问答配对。对同一问的可用记录，计算 `Σ content_token_count × 1000 ÷ Σ (completed_at_ms − started_at_ms)`。多条回复按时长加权。
+
+- [消息开始和结束](https://github.com/openai/codex/blob/640a5d9e2442628656617620ff45059c2c2aacc2/codex-rs/core/src/session/mod.rs#L3343-L3443)只描述对应的回复。显示的是近似内容生成速度，不能据此还原逐 Token 到达时间。工具步骤、单独的推理记录和整轮等待时间不加入这个分母。
+- 只接受正数计数和完整起止时间。应用排除耗时短于 100 毫秒、长于 24 小时，或完成时间比事件时间早超过 60 秒、晚超过 1 秒的样本。
+- 优先按加盐的消息标识去重，缺少标识时按起止时间的加盐摘要去重。回复可能先于用量记录落盘。它只提供速度，输入、输出、缓存和今日合计均继续取自用量记录。
+- 同一问的生成计时和用量可以先后写入，反复读取同一条记录不会增加总量。总览和托盘保留选中问答的读数，直到有新问答、用户切换或来源发生变化。
+
+### 兼容只有轮次耗时的 Codex 日志
+
+同一问缺少回复级计时时，每条符合条件的响应取输出 Token 数减一，再将总和除以首个 Token 到结束的总秒数。这会排除已经到达的首个 Token，可能包含推理输出。已匹配到回复计时的同一轮次不再重复估算。
+
+[Codex 协议](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs)中的 `duration_ms` 和 `time_to_first_token_ms` 都以轮次起点为基准，[完成事件](https://github.com/openai/codex/blob/main/codex-rs/core/src/tasks/mod.rs)可能覆盖多次模型请求。TokenDock 仅在下列条件同时成立时，用两者的差值估算生成时长。
+
+- 记录包含同一轮的开始与完成事件，期间只有一次可识别的模型响应，输出多于 1 个 Token。若同时有逐响应记录、轮次合计或旧版差值，输入和输出必须相符。
+- 没有识别到工具调用、中止、错误或上下文压缩。旧版仅有累计记录时，增量还需与本次用量相符。
+- 两个毫秒值可用，首个 Token 在响应记录前到达。生成时长至少 100 毫秒。日志起止差与报告耗时的偏差、用量记录至完成的延迟均不得超过生成时长的 10%，上限为 1 秒。这是本应用的保守筛选规则。
+
+符合条件的记录显示「估算」或 `≈`。菜单栏和托盘省去近似符号，采用浮窗或悬停提示说明估算性质。其余记录仍按可确认的用量计入总数。当前支持的 Claude Code 和 Antigravity 格式无法计算生成速度。记录可能延后写入或只在请求完成时写入，应用无法逐 Token 观测模型，也不使用两条相邻日志的时间差、文件修改时间或导入速度估算生成时长。
+
+### 独立的时间趋势
+
+「趋势」中的实时图按事件时间归入本地钟表分钟。例如 17:21 的点从 17:21:00 开始，到 17:22:00 前结束。显示本分钟和前 14 分钟。实时趋势右侧显示今日的 Token 总量，点击可按小时查看从本地零点到当前时刻的累计曲线。以消息完成时间归属对应的生成速度点，分钟内优先使用独立的回复计时。生成与用量可能落在不同分钟，按问查看时仍属同一问。
+
+- 普通刷新不会移动整分钟的分界。当前点会继续累计，迟到或修正的日志会更新对应的历史点。整分钟到来时，应用只移动内存中的趋势窗口。
+- 来源可用时，没有消耗和计时回复的分钟在生成速度图上回到零线。连续空闲时沿零线延伸到本分钟。这个显示值不计入任何生成速度平均值。若已有计时回复但今天还没有用量记录，仍展示测速结果，总量标「待记录」。
+- 有用量但缺少生成计时的分钟用[空心点](images/connected.png)连接。中间缺测点的位置由两侧相邻点确定，首尾缺测则沿用最近一侧的高度。此处理只影响绘图，悬停时生成速度仍为「—」，提示当前缺少计时。只有趋势页允许显示上一次有计时的分钟，并标注「上次」和具体时刻。近 15 分钟无可用计时时，若当天有记录，主图展示今日累计。
+- 「今日」展示每小时的用量，近 7 天和近 30 天按自然日汇总。日期没有用量记录时，随相邻日期一起绘制[连续曲线](images/daily-project.png)，该日落在零线。悬停区分[没有记录](images/daily-missing.png)与[明确写入零](images/daily-zero.png)。
+- 暂停后，该来源退出会话、托盘和生成速度趋势。已保存用量仍纳入日期统计。总览不使用历史页的筛选条件。
+
+### 从 0.2.x 升级
+
+首次启动会在本机整理已开启来源的项目归属和诊断信息。没有旧告警且未变化的单线程 Codex 普通文件，如果首行、文件指纹和游标一致，可沿用原有用量。需要补齐关联的旧后台线程、旧告警、分叉、混合线程及压缩归档会重新解析。Claude Code 和 Antigravity 重新提取会话目录。暂停的来源在恢复后处理。升级不清空用户授权和项目别名。
+
+### 从 0.1.x 升级
+
+升级保留已授权的目录和项目别名。旧索引缺少问答归属和较早的回复计时，因此首次打开会在本机逐个重新索引已开启来源的日志，包括压缩归档。暂停的来源等到恢复时处理。每个文件的替换都在事务内进行，失败时保留上次成功结果。之后保留已索引回答的计时数据，供用户回看旧问答，清除对应来源时一并删除。
+
+## 分来源规则
+
 ### Codex
 
 - [Codex 的记录逻辑](https://github.com/openai/codex/blob/main/codex-rs/core/src/state/session.rs)同时维护本次用量、轮次累计和线程累计。使用本次 `usage`，按来源和 `response_id` 去重。存档、压缩副本、分叉继承的相同响应不重复计入。独立子代理的新响应单独计入。
-- 只有旧版 `token_count` 的区间，用同一会话连续有效的 `total_token_usage` 做差。重复快照增量为零。确认从零开始才计首个累计值。计数回退、缺少基线或继承关系不清时，重新建基线并提示缺口。与逐响应记录重叠的区间只保留逐响应记录。
+- 只有旧版 `token_count` 的区间，用同一线程连续有效的 `total_token_usage` 做差。重复快照增量为零。确认从零开始才计首个累计值。遇到分叉首条快照或计数回退时，只建立新的累计起点。与逐响应记录重叠的区间只保留逐响应记录。
 - [缓存命中属于输入](https://github.com/openai/codex/blob/main/codex-rs/tui/src/token_usage.rs)，[推理属于输出](https://developers.openai.com/api/docs/guides/reasoning/)。不要叠加 `last_token_usage`、上下文长度、缓存和推理明细。历史文件按 [Codex 压缩格式](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/compression.rs)流式读取，不向原目录解压。
+
+#### 如何理解来源页的记录数
+
+[来源页](images/source-notes.png)显示的是日志记录条数。每个文件按读取进度保存分类计数，替换或清除文件索引时同步更新。以下三类记录单独列出，不能用这些数量推算遗漏的问答或 Token。
+
+| 提示 | 处理 |
+| --- | --- |
+| 分叉起点 | 继承的累计值可能含原会话历史，跳过首个累计值以防重算。 |
+| 计数回退 | 输入或输出累计值变小后，以新值为起点。回退处无法确认的增量不补估，实际用量可能更高。 |
+| 超长非用量记录 | 超过 12 MiB 的行只检查开头最多 2 KiB 的外层类型。明确的 `compacted` 与 `response_item` 不含本工具核算的用量事件。 |
+
+不能确认类型的超长记录、损坏的用量字段等仍保留「无法核算」提示，详情可见[分类测试](../internal/index/diagnostics_test.go)。
 
 ### Claude Code
 
-- [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，用 `requestId` 辅助校验，跨工具分块、重放、主会话和子会话去重。
-- 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。完整记录替换中间值。无法判断是否完整的输出标为待确认，保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
+- [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，缺失时使用 `requestId`，跨工具分块、重放、主会话和子会话去重。
+- 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。优先使用有输出和停止原因的记录，再按时间和输出量选择。缺少输出时保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
 - 依照 [Anthropic 缓存口径](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)，输入总量为 `input_tokens`、`cache_read_input_tokens` 和 `cache_creation_input_tokens` 之和。缓存写入的细分时长不再加一次。
 
 ### Google Antigravity
 
-- 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按逻辑会话、步骤及可用的响应标识匹配两份日志，同一步只取一份完整记录。
+- 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按客户端目录、会话和 `step_index` 去重，同一步两份日志只取一份。当前识别状态为 `DONE` 且有明确输入和输出的 `PLANNER_RESPONSE` 和 `CHECKPOINT` 步骤。日志中没有工作目录或模型时保留未归属状态。
 - [社区公开的脱敏样例](https://github.com/google-antigravity/antigravity-cli/issues/1533)包含已完成的 `PLANNER_RESPONSE` 步骤。部分版本的[本地记录](https://github.com/yetone/magpie/blob/main/internal/sessions/calls_agy.go)将新输入和缓存读取分列，此时两者相加得到输入总量。只有能确认语义的格式才采用这条公式，不能仅凭字段名判断。
 - [官方 CLI 结构化输出](https://antigravity.google/docs/cli/headless/)的示例有独立的 `total_tokens`。若以后支持用户自行保存的这类文件，按其字段定义单独解析，同次调用的步骤与最终汇总不能相加。TokenDock 不启动 CLI，也不轮询[额度查询](https://antigravity.google/docs/cli/commands/usage/)。
-- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“当前版本未提供可核算用量”。不读取内部数据库或连接语言服务器补数。
+- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“没有可核算的用量”。不读取内部数据库或连接语言服务器补数。
 
 ## 授权、归属与增量更新
 
 1. **先选来源，再扫描**。限定用户选择的目录和文件模式。历史量大时先读近期记录，后台补齐旧文件。按记录时间归属日期，不能按文件修改时间划分。时间统一存为 UTC，按用户时区生成自然日，切换时区后重新聚合。
 2. **按工作目录归属项目**。优先使用记录中已有的工作目录及用户指定的目录映射，不扫描代码库。以本机加盐的路径摘要区分同名目录，允许手动合并多个工作树。缺少信息时保留“未归属项目”或“未知模型”，不从对话猜测项目名。Antigravity 使用 Claude 模型时，工具仍为 Antigravity。
-3. **记录与进度同时提交**。授权目录保存在本机设置中。统计库仅保存时间、来源、模型、项目标识与别名、去重标识摘要、计数、解析版本、文件标识摘要和读取进度。普通文件从上次完整行继续，半行等待写完。压缩文件未变化直接跳过，有变化则流式重读并去重。文件替换或截断须重新核对旧记录，避免只追加不纠正。
+3. **记录与进度同时提交**。授权目录保存在本机设置中。统计库仅保存时间、可用的生成时长和整轮耗时、来源、模型、项目标识与别名、会话与问答和去重标识的加盐摘要、计数、解析版本、文件标识摘要和读取进度。普通文件从上次完整行继续，半行等待写完。压缩文件未变化直接跳过，有变化则流式重读并去重。文件替换或截断须重新核对旧记录，避免只追加不纠正。
 4. **监听失效仍可恢复**。优先监听活跃目录。启动、唤醒和定期校验时核对授权范围内的文件清单，达到监听上限时改用低频检查。暂停即停止读取。清除来源时同时移除派生记录、进度和授权设置，避免随后自动重建。
 
 ## 核算样例
 
-下列均为合成样例，供确认方案后编写测试。
+[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。
+
+下列均为合成样例。对应测试覆盖[会话与问答](../internal/index/activity_test.go)、[增量与全量对照](../internal/index/report_test.go)、[跨窗口选择](../internal/desktop/activity_test.go)、[滚动保持](../internal/desktop/scroll_test.go)、[解析](../internal/usage/parse_test.go)、[索引](../internal/index/scan_test.go)、[增量核算](../internal/index/accounting_test.go)、[固定分钟](../internal/usage/rate_test.go)、[回复计时](../internal/usage/message_test.go)、[计时补读与去重](../internal/index/messages_test.go)、[断点恢复](../internal/index/recent_test.go)、[按日连续绘图](../internal/desktop/trend_test.go)与[分档计价](../internal/usage/pricing_test.go)。
 
 | 场景 | 期望结果 |
 | --- | --- |
+| 同一问中，Codex 先后完成 120 个 Token 的回复和 30 个 Token 的回复，分别耗时 2 秒和 1 秒，中间有工具调用 | 生成速度约为 `(120 + 30) ÷ (2 + 1) = 50 tok/s`，用量总数不因回复计时增加 |
+| 一问中没有回复级计时，仅有一次符合条件的 Codex 响应。输入 1900，输出 81，轮次耗时 2500 毫秒，首个 Token 用时 500 毫秒 | 生成速度约为 `(81 − 1) ÷ 2 = 40 tok/s`，总量为 1,981，完整问答耗时 2.5 秒 |
+| 同样的输入、输出和轮次耗时，但没有首个 Token 的时间 | 总量仍为 1,981。可显示整轮耗时，生成速度留空 |
+| 同一问分两次写入 120 和 220 个 Token，完整问答耗时 120 秒，期间有工具调用 | 总量 340，完整耗时 2 分钟。即使 50 天后查看仍为一问 |
 | Codex 一次输入 100，含缓存 70，输出 20，含推理 8 | 共 120。归档和压缩后重读仍为 120 |
 | Codex 从零开始的累计序列为 100、100、160，最后一次发生在次日 | 首日 100，次日 60。缺少起点时标明历史不完整 |
 | Claude Code 同一响应先写输出 2，最终为 12。新输入 10、读缓存 40、写缓存 5 | 最终共 67，仅算一个响应 |

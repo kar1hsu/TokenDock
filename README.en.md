@@ -1,0 +1,88 @@
+<p align="center">
+  <img src="resources/icon.png" width="88" height="88" alt="">
+</p>
+
+<h1 align="center">TokenDock</h1>
+
+<p align="center">
+  <strong>Track generation speed, token usage and estimated costs on your desktop.</strong><br>
+  Codex &nbsp;·&nbsp; Claude Code &nbsp;·&nbsp; Google Antigravity
+</p>
+
+<p align="center">
+  <code>v0.3.2 preview</code> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#reading-the-numbers">Metrics</a> &nbsp;·&nbsp;
+  <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
+  <a href="#build-and-test">Build and test</a>
+</p>
+
+TokenDock runs in the **macOS menu bar or Windows system tray**. Check the last answer while you work, then follow a project into a session to see which models ran, how many tokens they used and what those calls would cost at published API rates.
+
+![TokenDock shows generation speed, today's total tokens, cache reuse and cost estimates by tool](docs/images/trends.png)
+
+<p align="center">
+  <a href="docs/images/overview.png">Sessions</a> &nbsp;·&nbsp;
+  <a href="docs/images/compare-cost.png">Cost per answer</a> &nbsp;·&nbsp;
+  <a href="docs/images/model-detail.png">Models</a> &nbsp;·&nbsp;
+  <a href="docs/images/daily-project.png">Projects</a> &nbsp;·&nbsp;
+  <a href="docs/images/sources.png">Sources</a>
+</p>
+
+## Quick start
+
+This preview uses a Simplified Chinese interface. With Go 1.27.3 or later on macOS or Windows, run the following commands.
+
+```sh
+git clone https://github.com/kar1hsu/TokenDock.git
+cd TokenDock
+go run -tags mygo_nowebview ./cmd/tokendock
+```
+
+1. Choose **查看示例** (View demo) to try the dashboard with the synthetic data shown here. All real sources start disabled.
+2. Open **来源** (Sources) and enable a tool or select its log directory.
+3. Click the menu bar or tray icon to switch between the latest answer, the current session and all enabled sources. Use **总览** (Overview) to pin a particular answer, then **回到最新** to resume following the latest one.
+
+<p align="center">
+  <img src="docs/images/tray.png" width="348" alt="Tray panel for one answer with speed, total tokens, estimated cost and background activity">
+</p>
+
+## Reading the numbers
+
+**趋势** (Trends) opens by default. Its speed chart shows the last 15 calendar minutes. Select today's total for cumulative usage. The 7-day and 30-day charts run through empty days, with tooltips that distinguish missing records from reported zeros.
+
+| Source | What counts | Generation speed |
+| --- | --- | --- |
+| Codex desktop and CLI | Responses and validated counter deltas, including archived and compressed sessions | Estimated from reply timing or a qualifying single-response turn |
+| Claude Code | Final available usage per response, deduplicated across session and subagent logs | Reliable timing unavailable in supported logs |
+| Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Reliable timing unavailable in supported logs |
+
+- **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals.
+- **Token totals** include input and output once. Cache reads and writes belong to input. Reasoning belongs to output. Cache reuse is the share of input tokens read from cache.
+- **Estimated USD cost** is calculated per response using the recorded model, input, cache reads, cache writes, output and applicable context tier. Unpriced responses keep their tokens. An asterisk flags a partial estimate. The [bundled rates](internal/usage/pricing.go) use short-lived cache write prices when applicable. Subscription charges and remaining quota cannot be inferred from this figure.
+- **Projects → sessions → answers** use recorded identifiers. A turn stays together across model changes and midnight. Linked Codex background work contributes to the total and appears separately as a subset. It adds no extra question or generation time.
+
+## Privacy
+
+TokenDock reads only the source directories you enable. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores conversation text in its index.
+
+The local SQLite index includes usage, timing, model and project names, approved directories and salted identifier digests. It relies on OS file permissions and has no additional encryption. Pausing retains history. Clearing a source removes its authorization and derived data while leaving original logs intact. Check your provider terms and organization policy before enabling a source.
+
+## Build and test
+
+Built with Go, [MyGo Native UI](https://github.com/egoist/mygo) and SQLite. Development takes place on [`0.x`](https://github.com/kar1hsu/TokenDock/tree/0.x).
+
+```sh
+go test -tags mygo_nowebview ./...
+go vet -tags mygo_nowebview ./...
+```
+
+Native interactions have been tested on Apple Silicon. Intel Mac, Windows x64 and Windows ARM64 builds still need testing on those devices. The macOS preview is ad hoc signed and unnotarized. Windows builds are unsigned.
+
+The following guides are in Chinese. [Packaging and verification](docs/development.md) · [User guide](docs/guide.md) · [Usage accounting](docs/usage-sources.md) · [Pricing assumptions](docs/pricing.md)
+
+[Third-party notices](resources/THIRD_PARTY_NOTICES.txt)

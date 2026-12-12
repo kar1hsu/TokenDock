@@ -9,3 +9,9 @@
 *.sqlite*
 /tokendock
 /tokendock.exe
+/cmd/tokendock/mygo_*.syso
+
+# Personal transcripts and debug logs must stay out of the repository.
+*.jsonl
+*.jsonl.zst
+*.log
