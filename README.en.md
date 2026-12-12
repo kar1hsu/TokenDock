@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <code>v0.3.2 preview</code> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2"><code>v0.3.2</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
 </p>
 
 <p align="center">
   <a href="README.md">简体中文</a> &nbsp;·&nbsp;
-  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Downloads</a> &nbsp;·&nbsp;
   <a href="#reading-the-numbers">Metrics</a> &nbsp;·&nbsp;
   <a href="#privacy">Privacy</a> &nbsp;·&nbsp;
   <a href="#build-and-test">Build and test</a>
@@ -35,13 +35,26 @@ TokenDock runs in the **macOS menu bar or Windows system tray**. Check the last 
 
 ## Quick start
 
-This preview uses a Simplified Chinese interface. With Go 1.27.3 or later on macOS or Windows, run the following commands.
+| Platform | Installer | Portable |
+| --- | --- | --- |
+| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64.zip) |
+
+[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/SHA256SUMS.txt)
+
+The app uses a Simplified Chinese interface. macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. Your operating system may display a warning. For the portable version, extract the full ZIP before running `TokenDock.exe`.
+
+<details>
+<summary>Run from source with Go 1.27.3 or later</summary>
 
 ```sh
 git clone https://github.com/kar1hsu/TokenDock.git
 cd TokenDock
 go run -tags mygo_nowebview ./cmd/tokendock
 ```
+
+</details>
 
 1. Choose **查看示例** (View demo) to try the dashboard with the synthetic data shown here. All real sources start disabled.
 2. Open **来源** (Sources) and enable a tool or select its log directory.
@@ -81,7 +94,7 @@ go test -tags mygo_nowebview ./...
 go vet -tags mygo_nowebview ./...
 ```
 
-Native interactions have been tested on Apple Silicon. Intel Mac, Windows x64 and Windows ARM64 builds still need testing on those devices. The macOS preview is ad hoc signed and unnotarized. Windows builds are unsigned.
+Native interactions have been tested on Apple Silicon. Intel Mac, Windows x64 and Windows ARM64 builds still need testing on those devices.
 
 The following guides are in Chinese. [Packaging and verification](docs/development.md) · [User guide](docs/guide.md) · [Usage accounting](docs/usage-sources.md) · [Pricing assumptions](docs/pricing.md)
 
