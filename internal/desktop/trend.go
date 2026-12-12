@@ -140,7 +140,7 @@ func trend(r usage.Report, day usage.Interval, t time.Time, m measure) {
 			labels[i] = chartLabel(day, t, i, n)
 		}
 	}
-	plot(m.title()+"趋势", values, r.Recorded, labels, m.color(), day == usage.Today, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	plot(m.title()+"趋势", values, r.Recorded, labels, m.color(), day == usage.Today, false, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		chartTip(p, b, pt.X, pt.Y, chartLabel(day, t, i, n), r.Slots[i], r.Recorded[i])
 	})
 }
@@ -152,7 +152,7 @@ func axisValue(x float64) string {
 	return short(int64(math.Round(x)))
 }
 
-func plot(name string, values []float64, known []bool, labels []string, col s.Color, bars bool, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
+func plot(name string, values []float64, known []bool, labels []string, col s.Color, bars, gapMarkers bool, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
 	n := len(values)
 	var largest float64
 	for _, value := range values {
@@ -255,6 +255,9 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 			// A gap is not an observation of zero. Only fill contiguous runs.
 			for i := 0; i < n; {
 				if !known[i] {
+					if gapMarkers {
+						p.Fill(ui.Rect{X: points[i].X - 5, Y: base - 7, W: 10, H: 2}, axis.Alpha(.65), 1)
+					}
 					i++
 					continue
 				}

@@ -12,9 +12,10 @@ import (
 )
 
 func TestSwitchLiveChartsAndFilter(t *testing.T) {
-	stamp := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	stamp := time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local)
 	v := newView()
 	v.apply(demo(stamp))
+	v.navigate(trends)
 	tt := ui.NewTester(v.main, 1040, 712)
 	click := func(label string) {
 		t.Helper()
@@ -30,19 +31,19 @@ func TestSwitchLiveChartsAndFilter(t *testing.T) {
 			}
 		}
 	}
-	expect("生成速度", "估算", "86", "tok/s", "消耗速度", "tok/min", "生成速度 · tok/s")
+	expect("生成速度", "估算", "86", "tok/s", "分钟用量", "tok", "生成速度 · tok/s")
 	click("模型分析")
-	expect("生成 tok/s", "消耗 tok/min", "≈86")
+	expect("生成 tok/s", "本分钟用量", "≈86")
 	click("筛选 gpt-5.3-codex")
 	expect("生成速度 · tok/s")
 	click("重置")
 	click("项目统计")
-	expect("生成 tok/s", "消耗 tok/min", "≈86")
+	expect("生成 tok/s", "本分钟用量", "≈86")
 	click("筛选 Orbit API")
 	expect("生成速度 · tok/s")
 	click("重置")
-	click("查看消耗速度")
-	expect("消耗速度 · tok/min")
+	click("查看分钟用量")
+	expect("分钟用量 · tok")
 	click("查看生成速度")
 	expect("生成速度 · tok/s")
 	if err := tt.Hover("生成速度趋势"); err != nil {
@@ -55,7 +56,7 @@ func TestSwitchLiveChartsAndFilter(t *testing.T) {
 	click("筛选工具")
 	click("Claude Code")
 	click("完成筛选")
-	expect("消耗速度 · tok/min")
+	expect("分钟用量 · tok")
 	if tt.HasText("估算") || v.tool.Peek() != "Claude Code" {
 		t.Fatal(tt.Texts())
 	}
@@ -81,7 +82,7 @@ func TestSwitchLiveChartsAndFilter(t *testing.T) {
 }
 
 func TestUntimedAndIdleLayouts(t *testing.T) {
-	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	now := time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local)
 	// A heavily cached day, an untimed tool, and an unavailable source.
 	d := demo(now)
 	var rows []usage.Bucket
@@ -111,22 +112,28 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 		recent = append(recent, a)
 	}
 	d.Recent = recent
-	title, tip := trayText(d)
-	if title.generated != "" || title.consumed == "" || !strings.Contains(tip, " tok/min") || strings.ContainsAny(title.consumed, "*≈") || !strings.Contains(tip, "部分数据") || strings.Contains(tip, "tok/s") {
+	var builder usage.ActivityBuilder
+	for _, sample := range recent {
+		builder.Add("session", usage.Boundary{Turn: "q"}, sample)
+	}
+	d.Activity = builder.Build()
+	title, tip := scopedTrayText(d, usage.Focus{})
+	if title.generated != "" || title.consumed == "" || !title.tokens || strings.Contains(tip, "tok/min") || !strings.Contains(tip, "部分数据") || strings.Contains(tip, "tok/s") {
 		t.Fatal(title, tip)
 	}
 	v := newView()
 	v.apply(d)
+	v.navigate(trends)
 	main := ui.NewTester(v.main, 880, 610)
 	main.SetTitleBar(ui.TitleBar{Height: 56, Right: 138, Bottom: 56})
 	main.Frame()
 	if title, ok := main.Find("更多选项"); !ok || title.X+title.W > 880-138 {
 		t.Fatal("Windows controls overlap", title)
 	}
-	if !main.HasText("消耗速度 · tok/min") || main.HasText("估算") || !main.HasText("tok/s") {
+	if !main.HasText("分钟用量 · tok") || main.HasText("估算") || !main.HasText("tok/s") {
 		t.Fatal(main.Texts())
 	}
-	a, _ := main.Find("查看消耗速度")
+	a, _ := main.Find("查看分钟用量")
 	b, _ := main.Find("查看生成速度")
 	if a.X >= b.X {
 		t.Fatal("fallback must be primary")
@@ -153,8 +160,8 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	if !main.HasText("近 15 分钟暂无记录") {
 		t.Fatal(main.Texts())
 	}
-	if got, _ := trayText(&idle); got != (menuSpeed{}) {
-		t.Fatalf("stale tray rate: %q", got)
+	if got, _ := scopedTrayText(&idle, usage.Focus{}); got != title {
+		t.Fatalf("answer disappeared without a new one: %v", got)
 	}
 	snapshot(t, "idle", main.Image())
 	panel.Frame()
@@ -167,17 +174,17 @@ func TestTrayTitleBoundaries(t *testing.T) {
 			t.Fatalf("glance(%d)=%q", n, got)
 		}
 	}
-	if s, _ := trayText(nil); s != (menuSpeed{}) {
+	if s, _ := scopedTrayText(nil, usage.Focus{}); s != (menuSpeed{}) {
 		t.Fatal(s)
 	}
 	d := demo(time.Now())
-	// Only the newest minute is eligible for the persistent title.
+	// Answer scope never expires because a trend minute changed.
 	d.RateTime = d.Time.Add(54 * time.Second)
-	if s, _ := trayText(d); s != (menuSpeed{}) {
+	if s, _ := scopedTrayText(d, usage.Focus{}); s.generated != "≈86" || s.consumed == "" {
 		t.Fatal(s)
 	}
 	d.Sources = map[usage.Tool]monitor.Source{}
-	if s, _ := trayText(d); s != (menuSpeed{}) {
+	if s, _ := scopedTrayText(d, usage.Focus{}); s != (menuSpeed{}) {
 		t.Fatal("no grant", s)
 	}
 }

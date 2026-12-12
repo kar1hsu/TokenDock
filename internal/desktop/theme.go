@@ -55,6 +55,7 @@ func glyph(paths string) *ui.SVG {
 }
 
 var (
+	chatIcon     = glyph("M5 3.5H19Q21 3.5 21 5.5V15Q21 17 19 17H10L4 21V17Q3 17 3 15V5.5Q3 3.5 5 3.5Z M8 8.5H16 M8 12.5H13")
 	homeIcon     = glyph("M3 14L8.2 8.8 12.4 13 20.5 4.9 M14.5 5H21V11 M3 20H21")
 	cubeIcon     = glyph("M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M7.5 4.5L16.5 9.5")
 	folderIcon   = glyph("M2.5 6Q2.5 4 4.5 4H9L12 7H19.5Q21.5 7 21.5 9V18Q21.5 20 19.5 20H4.5Q2.5 20 2.5 18Z M3 10H21")

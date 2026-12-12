@@ -38,7 +38,7 @@ func (d *desktop) show(page int) {
 	if page >= 0 {
 		d.v.preview.Set(nil)
 		d.v.reset()
-		if page == overview {
+		if page == trends {
 			d.v.period.Set(livePeriod)
 		}
 		d.v.navigate(page)
@@ -102,6 +102,7 @@ func (d *desktop) publish(snap *monitor.Snapshot) {
 
 func (d *desktop) ready(store *index.Store) {
 	d.v = newView()
+	d.initScope()
 	if runtime.GOOS == "darwin" {
 		d.v.hideSpeed.Set(readIconOnly(d.prefFile))
 		d.v.toggleSpeed = func() {
@@ -212,7 +213,7 @@ func (d *desktop) updateTray(snap *monitor.Snapshot) {
 	if d.tray == nil {
 		return
 	}
-	menu, tip := trayText(snap)
+	menu, tip := scopedTrayText(snap, d.v.focus.Peek())
 	if runtime.GOOS == "darwin" {
 		if d.v.hideSpeed.Peek() {
 			menu = menuSpeed{}
@@ -244,7 +245,11 @@ func saveIconOnly(path string, iconOnly bool) error {
 	if iconOnly {
 		value = "icon"
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".menubar-")
+	return savePreference(path, value)
+}
+
+func savePreference(path, value string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokendock-pref-")
 	if err != nil {
 		return err
 	}

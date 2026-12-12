@@ -97,7 +97,7 @@ func TestRebuildAllQuestionBoundariesOnce(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
 	check(t, s.Enable(ctx, usage.Codex, ""))
-	stamp := time.Now().UTC().Add(-3 * time.Second)
+	stamp := time.Now().UTC().Truncate(time.Minute).Add(-30 * time.Second)
 	msg := timedMessage(stamp, "latest")
 	expired := timedMessage(stamp.Add(-usage.RateHistory), "expired")
 	entry := strings.Replace(record, "2026-12-11T16:00:00Z", stamp.Format(time.RFC3339Nano), 1) + "\n"
@@ -156,7 +156,7 @@ func TestUpgradeIncludesOldMessagesAndResumesPartialWrite(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
 	check(t, s.Enable(ctx, usage.Codex, ""))
-	stamp := time.Now().UTC().Add(-3 * time.Second)
+	stamp := time.Now().UTC().Truncate(time.Minute).Add(-30 * time.Second)
 	path := save(t, home, ".codex/sessions/rollout-tail.jsonl", ctxLine+timedMessage(stamp, "outside-tail"))
 	// A sparse synthetic line places the first reply beyond the old 16 MiB tail.
 	f, err := os.OpenFile(path, os.O_WRONLY, 0600)

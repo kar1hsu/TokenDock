@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,21 +24,14 @@ func (kind speedKind) label() string {
 	if kind == generation {
 		return "生成速度"
 	}
-	return "消耗速度"
+	return "分钟用量"
 }
 
 func (kind speedKind) unit() string {
 	if kind == generation {
 		return "tok/s"
 	}
-	return "tok/min"
-}
-
-func primary(r usage.Rate) speedKind {
-	if _, ok := r.Generation(); ok {
-		return generation
-	}
-	return consumption
+	return "tok"
 }
 
 func (kind speedKind) value(r usage.Rate) (float64, bool) {
@@ -78,17 +72,17 @@ func estimate(value string) string {
 func (kind speedKind) hint(r usage.Rate, monitored bool) string {
 	if kind == generation {
 		if r.Timed == 0 {
-			return "近 60 秒没有带完整计时的 Codex 回复。Claude Code 和 Antigravity 当前只统计消耗速度。"
+			return "本分钟没有带完整计时的 Codex 回复。Claude Code 和 Antigravity 当前只统计分钟用量。"
 		}
 		if r.FromMessages {
-			return fmt.Sprintf("近 60 秒完成了 %d 条可计时的回复。按回复内容 Token 数和各自耗时估算，不计工具执行时间。", r.Timed)
+			return fmt.Sprintf("本分钟完成了 %d 条可计时的回复。按回复内容 Token 数和各自耗时估算，不计工具执行时间。", r.Timed)
 		}
-		return fmt.Sprintf("近 60 秒有 %d / %d 条响应可估算。按生成时长加权，含推理输出。", r.Timed, r.Responses)
+		return fmt.Sprintf("本分钟有 %d / %d 条响应可估算。按生成时长加权，含推理输出。", r.Timed, r.Responses)
 	}
 	if !monitored && r.Responses == 0 {
 		return "没有可用的已开启来源。"
 	}
-	return "近 60 秒已记录的输入与输出之和，含缓存读取，共 " + number(r.Total()) + " tokens。"
+	return "本分钟已记录的输入与输出之和，含缓存读取，共 " + number(r.Total()) + " tokens。"
 }
 
 func tracking(d *monitor.Snapshot, filter usage.Tool) bool {
@@ -116,8 +110,7 @@ func anySpeeds(r *usage.Rates) bool {
 	return hasRates(r, generation) || hasRates(r, consumption)
 }
 
-// A past reading may help explain a gap, but must never become the live
-// primary value or be sent to the menu bar as a current speed.
+// The trend can show the last measured minute, with its actual time.
 func latestGeneration(r *usage.Rates) (usage.Rate, int) {
 	for i := len(r.Points) - 1; i >= 0; i-- {
 		if r.Points[i].Timed > 0 {
@@ -131,18 +124,18 @@ func chartSpeed(r *usage.Rates, pref speedKind) speedKind {
 	if pref != automatic && hasRates(r, pref) {
 		return pref
 	}
-	if !hasRates(r, consumption) && hasRates(r, generation) {
+	if hasRates(r, generation) {
 		return generation
 	}
-	return primary(r.Current())
+	return consumption
 }
 
 // The two clocks have different denominators. Never put them on one axis.
 // The primary readout follows available evidence, even during a manual
 // inspection of the other curve.
-func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tray bool) {
+func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
 	cur := r.Current()
-	first, second := primary(cur), generation
+	first, second := chartSpeed(r, automatic), generation
 	if first == generation {
 		second = consumption
 	}
@@ -150,18 +143,14 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tra
 	size := ui.Current().Size()
 	narrow := func() bool { return size.Get().Width < 975 }
 	style := s.Of(row, grow, s.Gap(29), s.When(narrow, s.Gap(17)))
-	if tray {
-		style = s.Of(row, s.Height(64), s.MarginTop(8), s.Gap(14))
-	}
+
 	ui.Row().Style(style).Children(func() {
 		for i, kind := range []speedKind{first, second} {
 			if i == 1 {
 				ui.Box().Style(s.Width(1), s.Height(41), s.Background(faint), s.NoShrink(true))
 			}
 			labelSize, numSize, unitSize, height, top := 14, 38, 15, 45, 0
-			if tray {
-				labelSize, numSize, unitSize, height = 12, 27, 12, 34
-			} else if i == 1 {
+			if i == 1 {
 				numSize, top = 30, 7
 			}
 			color, indicator := ink, axis
@@ -181,15 +170,13 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tra
 			if kind == consumption && len(value) > 6 {
 				value = glance(cur.Total())
 			}
-			if tray && len(value) > 5 {
-				numSize, top = 22, 4
-			}
+
 			if value == "—" {
 				color = axis
 			}
 			hint := kind.hint(cur, monitored)
 			if ago > 0 {
-				hint = fmt.Sprintf("近 60 秒无计时样本。显示 %d 分钟前的估算值。", ago)
+				hint = "本分钟无计时样本。显示 " + minuteName(r.Minute, usage.RatePoints-1-ago) + " 的估算值。"
 			}
 			available := hasRates(r, kind)
 			if available {
@@ -197,26 +184,18 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tra
 			}
 			b := ui.ButtonBase().Style(s.Align(s.Center), s.Justify(s.Start), s.Radius(8), s.Gap(4)).
 				Label("查看" + kind.label()).Tooltip(hint)
-			if tray {
-				b.Style(equal)
-			} else {
-				b.Style(s.MinWidth(0))
-				if i == 0 {
-					// Keep the second reading stable as the leading digits change.
-					if kind == generation {
-						b.Style(s.Width(146), s.When(narrow, s.Width(132)), s.NoShrink(true))
-					} else {
-						b.Style(s.Width(192), s.When(narrow, s.Width(175)), s.NoShrink(true))
-					}
+			b.Style(s.MinWidth(0))
+			if i == 0 {
+				// Keep the second reading stable as the leading digits change.
+				if kind == generation {
+					b.Style(s.Width(146), s.When(narrow, s.Width(132)), s.NoShrink(true))
+				} else {
+					b.Style(s.Width(192), s.When(narrow, s.Width(175)), s.NoShrink(true))
 				}
 			}
 			if available {
 				b.OnClick(func() {
-					if kind == first {
-						pref.Set(automatic)
-					} else {
-						pref.Set(kind)
-					}
+					pref.Set(kind)
 				})
 			}
 			b.Children(func() {
@@ -227,7 +206,7 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tra
 						if kind == generation && (cur.Responses > 0 || sample.Timed > 0) {
 							status := "估算"
 							if ago > 0 {
-								status = fmt.Sprintf("%d 分钟前", ago)
+								status = minuteName(r.Minute, usage.RatePoints-1-ago)
 							} else if cur.Timed == 0 {
 								status = "未计时"
 							}
@@ -236,9 +215,7 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tra
 					})
 					ui.Row().Style(s.Align(s.Baseline), s.PaddingTop(top), s.Gap(6), s.Height(height)).Children(func() {
 						n := word(value, numSize, s.Semibold, color).Style(s.LetterSpacing(-1.25), s.FontFeatures("tnum"))
-						if !tray {
-							n.Style(s.When(narrow, s.FontSize(numSize-4)))
-						}
+						n.Style(s.When(narrow, s.FontSize(numSize-4)))
 						word(kind.unit(), unitSize, s.Medium, muted)
 					})
 				})
@@ -247,8 +224,23 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind], tra
 	})
 }
 
-func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, r usage.Rate) {
-	const w, h = 224, 88
+func minuteName(now time.Time, i int) string {
+	return now.Add(time.Duration(i-usage.RatePoints+1) * time.Minute).Format("15:04")
+}
+
+func timingStatus(r usage.Rate) string {
+	if r.Timed > 0 {
+		return fmt.Sprintf("%d 条计时回复", r.Timed)
+	}
+	if r.Responses > 0 {
+		return "有用量，缺少生成计时"
+	}
+	return "该分钟没有回复记录"
+}
+
+func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates) {
+	const w, h = 239, 88
+	r := rates.Points[i]
 	left := pt.X + 15
 	if left+w > b.X+b.W {
 		left = pt.X - w - 15
@@ -257,17 +249,12 @@ func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, r usage.Rate) {
 	p.Shadow(box, 11, 0, 4, 18, 0, black.Alpha(.15))
 	p.Fill(box, paper, 11)
 	p.Border(box, edge, 1, 11)
-	ago := usage.RatePoints - i - 1
-	when := fmt.Sprintf("%d – %d 分钟前", ago+1, ago)
-	if ago == 0 {
-		when = "最近 60 秒"
+	when := minuteName(rates.Minute, i)
+	if i == usage.RatePoints-1 {
+		when += " · 累计中"
 	}
 	drawLabel(p, when, box.X+13, box.Y+17, 0, 12, s.Semibold, ink)
-	detail := fmt.Sprintf("%d 条记录", r.Responses)
-	if r.FromMessages {
-		detail = fmt.Sprintf("%d 条计时回复", r.Timed)
-	}
-	drawLabel(p, detail, box.X+w-13, box.Y+17, 1, 11, s.Regular, muted)
+	drawLabel(p, timingStatus(r), box.X+w-13, box.Y+17, 1, 11, s.Regular, muted)
 	for j, k := range []speedKind{generation, consumption} {
 		yy := box.Y + 42 + float32(j)*23
 		label := k.label()
@@ -277,6 +264,9 @@ func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, r usage.Rate) {
 		}
 		if k == consumption {
 			value = number(r.Total())
+			if r.Responses == 0 {
+				value = "—"
+			}
 		}
 		if value != "—" {
 			value += " " + k.unit()
@@ -290,7 +280,15 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 	kind := chartSpeed(r, pref)
 	available := hasRates(r, kind)
 	ui.Row().Style(row, s.Height(23), s.MarginBottom(4), s.NoShrink(true)).Children(func() {
-		title, detail := kind.label()+" · "+kind.unit(), "近 15 分钟 · 每点 60 秒"
+		title, detail := kind.label()+" · "+kind.unit(), "按整分钟 · 本分钟累计中"
+		if kind == generation && available {
+			for _, p := range r.Points {
+				if p.Timed == 0 {
+					detail = "灰色短线表示无计时 · 本分钟累计中"
+					break
+				}
+			}
+		}
 		if !available {
 			title, detail = "今日用量 · 按小时", "近 15 分钟暂无记录"
 		}
@@ -309,12 +307,12 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 		ago := n - 1 - i
 		switch ago {
 		case 0:
-			labels[i] = "现在"
+			labels[i] = "本分钟"
 		case 5, 10, 14:
-			labels[i] = fmt.Sprintf("%d 分钟前", ago)
+			labels[i] = minuteName(r.Minute, i)
 		}
 	}
-	plot(kind.label()+"趋势", values, known, labels, flame, false, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
-		rateTip(p, b, pt, i, r.Points[i])
+	plot(kind.label()+"趋势", values, known, labels, flame, false, kind == generation, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+		rateTip(p, b, pt, i, r)
 	})
 }

@@ -78,32 +78,32 @@ func TestBrand(t *testing.T) {
 
 func TestTray(t *testing.T) {
 	v := newView()
-	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	now := time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local)
 	v.apply(&monitor.Snapshot{Time: now})
 	v.sample()
 	tt := ui.NewTester(v.panel, popW, popH)
 	if !tt.HasText("暂无可核算记录") {
 		t.Fatalf("preview leaked to tray: %v", tt.Texts())
 	}
-	if title, _ := trayText(v.live.Peek()); title != (menuSpeed{}) {
+	if title, _ := scopedTrayText(v.live.Peek(), v.focus.Peek()); title != (menuSpeed{}) {
 		t.Fatal(title)
 	}
 	snapshot(t, "tray-empty", tt.Image())
 	d := demo(now)
 	v.apply(d)
 	tt.Frame()
-	if !tt.HasText(number(today(d).Total())) {
+	if !tt.HasText(number(d.Activity.Resolve(usage.Focus{}).Total())) {
 		t.Fatal(tt.Texts())
 	}
 	snapshot(t, "tray", tt.Image())
 	tt.SetScale(2)
 	snapshot(t, "tray@2x", tt.Image())
 	tt.SetScale(1)
-	if title, _ := trayText(d); title.generated != "≈86" || title.consumed == "" {
+	if title, _ := scopedTrayText(d, v.focus.Peek()); title.generated != "≈86" || title.consumed == "" {
 		t.Fatal(title)
 	}
 	d.Sources[usage.Gravity] = monitor.Source{Status: index.Status{Authorized: true, Enabled: true}, Progress: index.Progress{Missing: true}}
-	if title, _ := trayText(d); title.generated != "≈86" || title.consumed == "" {
+	if title, _ := scopedTrayText(d, v.focus.Peek()); title.generated != "≈86" || title.consumed == "" {
 		t.Fatal(title)
 	}
 	if err := tt.Click("数据来源"); err != nil || v.page.Peek() != sources || v.preview.Peek() != nil {
@@ -142,7 +142,7 @@ func TestPreviewAndOptIn(t *testing.T) {
 	if !tt.HasText("Orbit API") {
 		t.Fatal(tt.Texts())
 	}
-	click("用量总览")
+	click("用量趋势")
 	click("近 30 天")
 	if v.period.Peek() != 2 {
 		t.Fatal("range did not change")
@@ -166,16 +166,17 @@ func TestPreviewAndOptIn(t *testing.T) {
 }
 
 func TestDashboardSizes(t *testing.T) {
-	stamp := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	stamp := time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local)
 	for _, tc := range []struct {
 		name             string
 		page, days, w, h int
 		dark             bool
 	}{
 		{"overview", overview, livePeriod, 1040, 712, false},
-		{"history", overview, 1, 1072, 732, false},
+		{"trends", trends, livePeriod, 1040, 712, false},
+		{"history", trends, 1, 1072, 732, false},
 		{"small", overview, livePeriod, 880, 610, true},
-		{"compact", overview, 2, 888, 630, true},
+		{"compact", trends, 2, 888, 630, true},
 		{"projects", projects, livePeriod, 1072, 732, false},
 		{"models", models, livePeriod, 940, 660, false},
 		{"project-history", projects, 1, 888, 630, true},
@@ -194,7 +195,7 @@ func TestDashboardSizes(t *testing.T) {
 				t.Errorf("untracked %v", u)
 			}
 			snapshot(t, tc.name, tt.Image())
-			if tc.name == "overview" || tc.name == "projects" || tc.name == "history" {
+			if tc.name == "trends" || tc.name == "overview" || tc.name == "projects" || tc.name == "history" {
 				tt.SetScale(2)
 				snapshot(t, tc.name+"@2x", tt.Image())
 			}
@@ -206,7 +207,7 @@ func TestSourceControlsAndProjectAlias(t *testing.T) {
 	v := newView()
 	var cmds []monitor.Command
 	v.send = func(c monitor.Command) bool { cmds = append(cmds, c); return true }
-	d := demo(time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local))
+	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
 	d.Aliases = []index.Alias{{Project: usage.Project{ID: "c34dddc1", Name: "Orbit API"}}}
 	v.apply(d)
 	tt := ui.NewTester(v.main, 1072, 732)
@@ -235,7 +236,7 @@ func TestSourceControlsAndProjectAlias(t *testing.T) {
 	}
 	click("完成")
 	click("筛选 Orbit API")
-	if v.page.Peek() != overview || v.project.Peek() != "Orbit API" {
+	if v.page.Peek() != trends || v.project.Peek() != "Orbit API" {
 		t.Fatal("filter did not open dashboard")
 	}
 	click("数据来源")

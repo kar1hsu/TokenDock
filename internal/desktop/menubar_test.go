@@ -25,7 +25,7 @@ func TestMenuTemplates(t *testing.T) {
 	}
 	for i, menu := range []menuSpeed{
 		{generated: "≈86", consumed: "381K"}, {consumed: "381K"}, {},
-		{generated: "≈86"}, {generated: "≈999.9", consumed: "99.9M"}, {generated: "<0.1", consumed: "1"}, {generated: "≈99.9M"},
+		{generated: "≈86"}, {consumed: "91.1K", tokens: true}, {generated: "≈86", consumed: "91.1K", tokens: true}, {generated: "≈999.9", consumed: "99.9M"}, {generated: "<0.1", consumed: "1"}, {generated: "≈99.9M"},
 	} {
 		img, err := png.Decode(bytes.NewReader(menu.template()))
 		if err != nil {
@@ -79,7 +79,11 @@ func TestMessageBeforeUsageAndLastReading(t *testing.T) {
 	d.Sources = map[usage.Tool]monitor.Source{usage.Codex: source}
 	msg := usage.Sample{Record: usage.Record{Tool: usage.Codex, At: now.UnixMilli(), Model: "example", Project: usage.Project{ID: "a", Name: "A"}}, MessageTokens: 172, GenerationMS: 2000}
 	d.Recent = []usage.Sample{msg}
-	menu, tip := trayText(d)
+	var builder usage.ActivityBuilder
+	clock := usage.Boundary{Turn: "turn", Start: now.Add(-2 * time.Second).UnixMilli()}
+	builder.Add("session", clock, msg)
+	d.Activity = builder.Build()
+	menu, tip := scopedTrayText(d, usage.Focus{})
 	if menu != (menuSpeed{generated: "≈86"}) || !strings.Contains(tip, "≈86 tok/s") || strings.Contains(tip, "tok/min") {
 		t.Fatal(menu, tip)
 	}
@@ -90,9 +94,10 @@ func TestMessageBeforeUsageAndLastReading(t *testing.T) {
 		t.Fatal(tray.Texts())
 	}
 	snapshot(t, "tray-message", tray.Image())
-	if err := tray.Click("打开 Codex"); err != nil || v.tool.Peek() != "Codex" {
-		t.Fatal(err, v.tool.Peek())
+	if err := tray.Click("打开面板"); err != nil || v.page.Peek() != overview {
+		t.Fatal(err)
 	}
+	v.navigate(trends)
 	main := ui.NewTester(v.main, 880, 610)
 	if !main.HasText("生成速度 · tok/s") || !main.HasText("86") {
 		t.Fatal(main.Texts())
@@ -103,33 +108,36 @@ func TestMessageBeforeUsageAndLastReading(t *testing.T) {
 	snapshot(t, "message-only", main.Image())
 
 	// The consumption ledger can arrive in a different minute. Never
-	// advertise a past reading as current, or count the message twice.
+	// lose the generation clock of this answer or count the message twice.
 	after := *d
 	after.RateTime = now.Add(2 * time.Minute)
 	usageEntry := usage.Sample{Record: msg.Record}
 	usageEntry.At = after.RateTime.UnixMilli()
 	usageEntry.Input, usageEntry.Output = 380800, 200
 	after.Recent = []usage.Sample{msg, usageEntry}
+	clock.End = usageEntry.At
+	builder.Add("session", clock, usageEntry)
+	after.Activity = builder.Build()
 	after.Rows = []usage.Bucket{{Tool: usage.Codex, Model: msg.Model, Project: msg.Project, Counts: usageEntry.Counts, Day: now.Format(time.DateOnly), Hour: now.Hour()}}
 	source.LastEvent = usageEntry.At
 	after.Sources = map[usage.Tool]monitor.Source{usage.Codex: source}
 	v.apply(&after)
 	tray.Frame()
 	main.Frame()
-	menu, tip = trayText(&after)
-	if menu != (menuSpeed{consumed: "381K"}) || strings.Contains(tip, "tok/s") || !tray.HasText("2 分钟前") || !tray.HasText("≈86") || !main.HasText("消耗速度 · tok/min") {
+	menu, tip = scopedTrayText(&after, usage.Focus{})
+	if menu != (menuSpeed{generated: "≈86", consumed: "187K"}) || !strings.Contains(tip, "tok/s") || !tray.HasText("86") || !tray.HasText("381,000") || !main.HasText("17:21") || !main.HasText("生成速度 · tok/s") {
 		t.Fatal(menu, tip, tray.Texts(), main.Texts())
 	}
 	snapshot(t, "tray-latest", tray.Image())
 	snapshot(t, "last-generation", main.Image())
-	if err := main.Click("查看生成速度"); err != nil || !main.HasText("生成速度 · tok/s") {
+	if err := main.Click("查看分钟用量"); err != nil || !main.HasText("分钟用量 · tok") {
 		t.Fatal(err, main.Texts())
 	}
 	expired := after
 	expired.RateTime = now.Add(usage.RateHistory)
 	v.apply(&expired)
 	tray.Frame()
-	if menu, _ := trayText(&expired); menu != (menuSpeed{}) || tray.HasText("≈86") {
+	if later, _ := scopedTrayText(&expired, usage.Focus{}); later != menu || !tray.HasText("86") {
 		t.Fatal(menu, tray.Texts())
 	}
 }

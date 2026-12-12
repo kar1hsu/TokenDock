@@ -7,20 +7,25 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Only the current minute belongs in the menu bar. Keep each layout a
-// constant width so that the other menu extras do not move as digits change.
+// Fixed widths keep the other menu extras still as digits change.
+// When the answer clock is missing, show the measured count with its unit.
 type menuSpeed struct {
 	generated, consumed string
+	tokens              bool
 }
 
 func (m menuSpeed) rows() (top, bottom string, width int) {
+	unit := "tok/min"
+	if m.tokens {
+		unit = "tok"
+	}
 	switch {
 	case m.generated != "" && m.consumed != "":
-		return m.generated + " tok/s", m.consumed + " tok/min", 52
+		return m.generated + " tok/s", m.consumed + " " + unit, 52
 	case m.generated != "":
 		return m.generated, "tok/s", 32
 	case m.consumed != "":
-		return m.consumed, "tok/min", 32
+		return m.consumed, unit, 32
 	default:
 		return "", "", 0
 	}

@@ -38,10 +38,10 @@ func options(d *monitor.Snapshot) choices {
 	for _, b := range d.Rows {
 		add(b.Model, b.Project)
 	}
-	now := d.Now().UnixMilli()
+	now := d.Now()
+	start := usage.TrendStart(now).UnixMilli()
 	for _, m := range d.Recent {
-		age := now - m.At
-		if m.MessageTokens > 0 && age >= 0 && age < usage.RateHistory.Milliseconds() {
+		if m.MessageTokens > 0 && m.At >= start && m.At <= now.UnixMilli() {
 			add(m.Model, m.Project)
 		}
 	}
@@ -211,15 +211,15 @@ func (v *view) statsPage(page int) {
 				return
 			}
 			d, f, report, rates := state.snapshot, state.filter, state.totals, state.rates
-			if page == overview && rates != nil {
-				speedHeader(rates, tracking(d, f.Tool), pref, false)
+			if page == trends && rates != nil {
+				speedHeader(rates, tracking(d, f.Tool), pref)
 				return
 			}
 			dates := dateRange(d.Time, f.Days)
 			if rates != nil {
-				dates = "近 60 秒速度与今日用量"
+				dates = "本分钟生成速度、消耗量与今日用量"
 			}
-			if page != overview {
+			if page != trends {
 				label := fmt.Sprintf("%d 个模型", len(report.ByModel))
 				if page == projects {
 					label = fmt.Sprintf("%d 个项目", len(report.ByProject))
@@ -256,7 +256,7 @@ func (v *view) statsPage(page int) {
 		})
 		v.controls(mode, pref)
 	})
-	if page != overview {
+	if page != trends {
 		v.rankings(page, data)
 		return
 	}
@@ -314,7 +314,7 @@ func coverage(snap *monitor.Snapshot, r usage.Report, filter usage.Tool) string 
 func (v *view) empty(snap *monitor.Snapshot) {
 	title, body := "暂无可统计的记录", "开启本机数据来源后，这里会显示用量趋势和分布。"
 	if snap.HasSources() {
-		title, body = "当前范围没有记录", "可调整时间和筛选条件，或检查来源是否提供了用量字段。"
+		title, body = "当前范围没有记录", "可在数据来源中检查本地日志和用量字段。"
 	}
 	for _, src := range snap.Sources {
 		if src.Busy {

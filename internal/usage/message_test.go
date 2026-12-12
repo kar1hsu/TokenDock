@@ -91,7 +91,7 @@ func TestMessageTimingRequiresNativeMetadata(t *testing.T) {
 }
 
 func TestGenerationFavorsTimedMessagesPerMinuteAndGroup(t *testing.T) {
-	now := time.Date(2026, 12, 13, 0, 0, 5, 0, time.UTC)
+	now := time.Date(2026, 12, 13, 0, 0, 59, 0, time.UTC)
 	a := Sample{Record: Record{At: now.UnixMilli(), Tool: Codex, Model: "A", Project: Project{ID: "a"}}, MessageTokens: 120, GenerationMS: 2000}
 	b := a
 	b.MessageTokens, b.GenerationMS = 30, 1000

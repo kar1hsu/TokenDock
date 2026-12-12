@@ -142,7 +142,7 @@ func TestWorkerLifecycle(t *testing.T) {
 }
 
 func TestClockOnlyPublishesWhenRateChanges(t *testing.T) {
-	start := time.Now()
+	start := time.Now().Truncate(time.Minute)
 	var updates []*Snapshot
 	w := New(nil, nil, func(s *Snapshot) { updates = append(updates, s) })
 	w.state.Time = start

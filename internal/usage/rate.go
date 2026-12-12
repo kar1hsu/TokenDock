@@ -2,10 +2,9 @@ package usage
 
 import "time"
 
-// We have log timestamps, not the client's token stream. Consumption counts
-// observed inputs (including cached tokens) plus outputs in (now-60s, now].
-// Message clocks and the older single-response approximation are separate
-// measurements. Prefer native message clocks whenever a bucket has them.
+// Calendar minutes are used ONLY by trend and ranking views. Do not slide
+// historical points by a few seconds with each background refresh. The
+// right edge is still accumulating and never projected to a full minute.
 const RatePoints = 15
 const RateHistory = RatePoints * time.Minute
 
@@ -53,6 +52,7 @@ func (r *Rate) add(v Sample) {
 }
 
 type Rates struct {
+	Minute    time.Time // start of the rightmost point, in the display time zone
 	Points    [RatePoints]Rate
 	ByTool    map[Tool]Rate
 	ByModel   map[string]Rate
@@ -67,15 +67,19 @@ func addSample[K comparable](groups map[K]Rate, key K, v Sample) {
 	groups[key] = part
 }
 
+func TrendStart(now time.Time) time.Time {
+	return now.Truncate(time.Minute).Add(-(RatePoints - 1) * time.Minute)
+}
+
 func (f Filter) Rates(data []Sample, now time.Time) Rates {
-	r := Rates{ByTool: map[Tool]Rate{}, ByModel: map[string]Rate{}, ByProject: map[Project]Rate{}}
+	r := Rates{Minute: now.Truncate(time.Minute), ByTool: map[Tool]Rate{}, ByModel: map[string]Rate{}, ByProject: map[Project]Rate{}}
+	start := TrendStart(now).UnixMilli()
 	for _, v := range data {
-		age := now.UnixMilli() - v.At
-		if age < 0 || age >= RateHistory.Milliseconds() ||
+		if v.At < start || v.At > now.UnixMilli() ||
 			f.Tool != "" && f.Tool != v.Tool || f.Model != "" && f.Model != v.Model || f.Project != "" && f.Project != v.Project.ID {
 			continue
 		}
-		i := RatePoints - 1 - int(age/time.Minute.Milliseconds())
+		i := int((v.At - start) / time.Minute.Milliseconds())
 		r.Points[i].add(v)
 		if i == RatePoints-1 {
 			addSample(r.ByTool, v.Tool, v)
@@ -86,22 +90,21 @@ func (f Filter) Rates(data []Sample, now time.Time) Rates {
 	return r
 }
 
-// NextRateChange returns the first time a sample will enter or leave a
-// displayed minute. An idle app with no live data needs no rate timer.
+// NextRateChange wakes the trend once at the next minute boundary. A
+// record dated slightly in the future becomes eligible at its timestamp.
 func NextRateChange(data []Sample, now time.Time) time.Time {
 	var next time.Time
-	const minuteMS = int64(time.Minute / time.Millisecond)
+	from := TrendStart(now).UnixMilli()
 	for _, v := range data {
-		age := now.UnixMilli() - v.At
-		if age >= RateHistory.Milliseconds() {
+		if v.At < from {
 			continue
 		}
-		at := v.At
-		if age >= 0 {
-			at += (age/minuteMS + 1) * minuteMS
+		at := now.Truncate(time.Minute).Add(time.Minute)
+		if v.At > now.UnixMilli() {
+			at = time.UnixMilli(v.At)
 		}
-		if next.IsZero() || at < next.UnixMilli() {
-			next = time.UnixMilli(at)
+		if next.IsZero() || at.Before(next) {
+			next = at
 		}
 	}
 	return next

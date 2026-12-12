@@ -45,7 +45,7 @@ func TestUpgradeExistingIndex(t *testing.T) {
 	scan(t, next, usage.Codex)
 	rows, err = next.Recent(ctx, now)
 	check(t, err)
-	cur := (usage.Filter{Project: "alias/Existing"}).Rates(rows, now).Current()
+	cur := (usage.Filter{Project: "alias/Existing"}).Rates(rows, now).Points[usage.RatePoints-2]
 	if speed, ok := cur.Generation(); !ok || speed != 40 || cur.Total() != 211 || sum(t, next) != 211 {
 		t.Fatal("new timing after upgrade", cur)
 	}
@@ -54,7 +54,7 @@ func TestUpgradeExistingIndex(t *testing.T) {
 	scan(t, next, usage.Codex)
 	rows, err = next.Recent(ctx, now)
 	check(t, err)
-	cur = (usage.Filter{}).Rates(rows, now).Current()
+	cur = (usage.Filter{}).Rates(rows, now).Points[usage.RatePoints-2]
 	if _, ok := cur.Generation(); ok || cur.Total() != 221 {
 		t.Fatal("stale timing after correction", cur)
 	}
@@ -91,7 +91,7 @@ func TestRecentResumesWithoutDoubleCounting(t *testing.T) {
 	if len(got) != 1 || got[0].GenerationMS != 2000 || got[0].Model != "gpt-5" || got[0].Project.Name != "Example" {
 		t.Fatalf("timing after restart %+v", got)
 	}
-	if speed, ok := (usage.Filter{}).Rates(got, now).Current().Generation(); !ok || speed != 9.5 {
+	if speed, ok := (usage.Filter{}).Rates(got, now).Points[usage.RatePoints-2].Generation(); !ok || speed != 9.5 {
 		t.Fatal(speed, ok)
 	}
 	enc, err := zstd.NewWriter(nil)

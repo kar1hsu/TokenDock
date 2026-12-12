@@ -50,7 +50,7 @@ func TestNativeSmoke(t *testing.T) {
 	row := func(i int) string {
 		return fmt.Sprintf(`{"created_at":%q,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":%d,"input_tokens":10,"cache_read_tokens":90,"output_tokens":8}`+"\n", time.Now().UTC().Format(time.RFC3339Nano), i)
 	}
-	one := row(1)
+	one := fmt.Sprintf(`{"created_at":%q,"type":"USER_INPUT","step_index":0}`+"\n", time.Now().UTC().Format(time.RFC3339Nano)) + row(1)
 	if err := os.WriteFile(log, []byte(one), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +98,8 @@ func TestNativeSmoke(t *testing.T) {
 	}
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
 	waitFor("synthetic Antigravity consumption", func() bool {
-		title, _ := trayText(d.v.live.Peek())
-		return title == (menuSpeed{consumed: "108"})
+		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
+		return title == (menuSpeed{consumed: "108", tokens: true})
 	})
 	if runtime.GOOS == "darwin" {
 		waitFor("single speed takes less space", func() bool {
@@ -115,14 +115,14 @@ func TestNativeSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("OS file notification updates the tray in the background", func() bool {
-		title, _ := trayText(d.v.live.Peek())
-		return title == (menuSpeed{consumed: "216"})
+		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
+		return title == (menuSpeed{consumed: "216", tokens: true})
 	})
 	codex := filepath.Join(home, ".codex", "sessions")
 	if err := os.MkdirAll(codex, 0700); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Add(-time.Second)
+	now := time.Now().UTC()
 	data := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}
 {"type":"response_item","payload":{"type":"function_call"}}
 {"timestamp":%q,"type":"event_msg","payload":{"type":"item_completed","turn_id":"one","item":{"type":"AgentMessage","id":"msg"},"started_at_ms":%d,"completed_at_ms":%d,"content_token_count":80}}
@@ -133,17 +133,18 @@ func TestNativeSmoke(t *testing.T) {
 	}
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Codex})
 	waitFor("message clock appears before usage or task completion", func() bool {
-		menu, _ := trayText(d.v.live.Peek())
-		return menu == (menuSpeed{generated: "≈40", consumed: "216"}) && today(d.v.live.Peek()).Total() == 216
+		menu, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
+		return menu == (menuSpeed{generated: "≈40"}) && d.v.live.Peek().Activity.Total.Total() == 216
 	})
 	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
-`, now.Format(time.RFC3339Nano))
+{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","duration_ms":2500}}
+`, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	waitFor("late usage updates only consumption", func() bool {
-		title, _ := trayText(d.v.live.Peek())
-		return title == (menuSpeed{generated: "≈40", consumed: "1.3K"}) && today(d.v.live.Peek()).Total() == 1297
+		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
+		return title == (menuSpeed{generated: "≈40", consumed: "25.9K"}) && d.v.live.Peek().Activity.Total.Total() == 1297
 	})
 	if d.v.toggleSpeed != nil {
 		waitFor("both speeds take less space", func() bool {
@@ -159,9 +160,9 @@ func TestNativeSmoke(t *testing.T) {
 	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Codex})
-	waitFor("removing timed source restores consumption speed", func() bool {
-		title, _ := trayText(d.v.live.Peek())
-		return title == (menuSpeed{consumed: "216"})
+	waitFor("removing timed source restores actual untimed count", func() bool {
+		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
+		return title == (menuSpeed{consumed: "216", tokens: true})
 	})
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Gravity})
 	waitFor("revocation clears derived data", func() bool { return !d.v.live.Peek().HasSources() && len(d.v.live.Peek().Rows) == 0 })

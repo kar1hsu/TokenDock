@@ -12,15 +12,16 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.1.2"
+const Version = "0.2.0"
 const (
 	overview = iota
+	trends
 	models
 	projects
 	sources
 )
 
-var sections = []string{"用量总览", "模型分析", "项目统计", "数据来源"}
+var sections = []string{"用量总览", "用量趋势", "模型分析", "项目统计", "数据来源"}
 
 type view struct {
 	live                 *ui.Signal[*monitor.Snapshot]
@@ -37,12 +38,15 @@ type view struct {
 	quit                 func()
 	hideSpeed            *ui.Signal[bool]
 	toggleSpeed          func()
+	focus, sampleFocus   *ui.Signal[usage.Focus]
+	onFocus              func(usage.Scope, usage.Scope)
 }
 
 func newView() *view {
 	v := &view{
 		hideSpeed: ui.NewSignal(false),
-		live:      ui.NewSignal[*monitor.Snapshot](nil), preview: ui.NewSignal[*monitor.Snapshot](nil),
+		focus:     ui.NewSignal(usage.Focus{}), sampleFocus: ui.NewSignal(usage.Focus{}),
+		live: ui.NewSignal[*monitor.Snapshot](nil), preview: ui.NewSignal[*monitor.Snapshot](nil),
 		page: ui.NewSignal(overview), period: ui.NewSignal(livePeriod), tool: ui.NewSignal("全部工具"), model: ui.NewSignal("全部模型"), project: ui.NewSignal("全部项目"),
 		confirm: ui.NewSignal(usage.Tool("")), editing: ui.NewSignal(""), aliasText: ui.NewSignal(""), errorText: ui.NewSignal(""),
 	}
@@ -53,6 +57,15 @@ func newView() *view {
 func (v *view) apply(snap *monitor.Snapshot) {
 	if v.live.Peek() == nil && !snap.HasSources() {
 		v.page.Set(sources)
+	}
+	if f := v.focus.Peek(); f.Session != "" {
+		sel := snap.Activity.Resolve(usage.Focus{Session: f.Session, Turn: f.Turn})
+		if sel.Session == nil || sel.Session.ID != f.Session {
+			v.focus.Set(usage.Focus{Scope: f.Scope})
+		} else if f.Turn != "" && (sel.Answer == nil || sel.Answer.ID != f.Turn) {
+			f.Turn = ""
+			v.focus.Set(f)
+		}
 	}
 	v.live.Set(snap)
 	v.errorText.Set(snap.Error)
@@ -97,6 +110,7 @@ func (v *view) navigate(p int) {
 func (v *view) sample() {
 	v.reset()
 	v.period.Set(livePeriod)
+	v.sampleFocus.Set(usage.Focus{})
 	v.preview.Set(demo(time.Now()))
 	v.navigate(overview)
 }
@@ -126,6 +140,10 @@ func (v *view) main() {
 				}
 			})
 			ui.DynamicOn(v.page.Get, func(page int) {
+				if page == overview {
+					v.activityPage()
+					return
+				}
 				if page == sources {
 					v.sourcePage()
 					return
@@ -149,15 +167,15 @@ func (v *view) toolbar() {
 			word("TokenDock", 16, s.Semibold, ink).Style(s.LetterSpacing(-.55))
 		})
 		ui.Row().Style(row, s.Gap(3)).Children(func() {
-			for i, ic := range []*ui.SVG{homeIcon, cubeIcon, folderIcon, sourceIcon} {
+			for i, ic := range []*ui.SVG{chatIcon, homeIcon, cubeIcon, folderIcon, sourceIcon} {
 				on := func() bool { return v.page.Get() == i }
 				b := ui.ButtonBase().Label(sections[i]).Tooltip(sections[i]).
-					Style(s.Height(32), s.PaddingX(14), s.Radius(9), s.Gap(6), s.TextColor(muted), s.Hover(s.Background(subtle), s.TextColor(ink)),
+					Style(s.Height(32), s.PaddingX(12), s.When(func() bool { return size.Get().Width < 980 }, s.PaddingX(8)), s.Radius(9), s.Gap(6), s.TextColor(muted), s.Hover(s.Background(subtle), s.TextColor(ink)),
 						s.When(on, s.TextColor(ink), s.Background(paper), lift, s.Hover(s.Background(paper)))).
 					OnClick(func() { v.navigate(i) })
 				b.Children(func() {
 					ui.Box().Style(s.When(on, s.TextColor(flame))).Children(func() { icon(ic, 16) })
-					ui.Text([]string{"总览", "模型", "项目", "来源"}[i]).Style(s.FontSize(13), s.FontWeight(s.Medium), s.When(on, s.FontWeight(s.Semibold)))
+					ui.Text([]string{"总览", "趋势", "模型", "项目", "来源"}[i]).Style(s.FontSize(13), s.FontWeight(s.Medium), s.When(on, s.FontWeight(s.Semibold)))
 				})
 			}
 		})
@@ -175,7 +193,7 @@ func (v *view) toolbar() {
 					return
 				}
 				if snap.HasSources() {
-					if size.Get().Width > 840+bar.Get().Right {
+					if size.Get().Width > 960+bar.Get().Right {
 						text, color, hint := summaryState(snap)
 						a := ui.ButtonBase().Style(row, s.Gap(6), s.PaddingX(5), s.Height(28), s.Radius(6), s.Hover(s.Background(subtle))).Label("查看来源状态").Tooltip(hint).OnClick(func() { v.navigate(sources) })
 						a.Children(func() { dot(color, 6); word(text, 12, s.Regular, muted) })
@@ -284,5 +302,6 @@ func demo(now time.Time) *monitor.Snapshot {
 			d.Rows = append(d.Rows, usage.Bucket{Tool: tool, Day: at.Format(time.DateOnly), Hour: at.Hour(), Model: event.Model, Project: event.Project, Counts: counts})
 		}
 	}
+	d.Activity = exampleActivity(d)
 	return d
 }

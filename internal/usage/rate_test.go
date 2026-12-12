@@ -66,16 +66,16 @@ func TestSingleResponseTiming(t *testing.T) {
 	}
 }
 
-func TestRollingRates(t *testing.T) {
-	now := time.Date(2026, 12, 13, 0, 0, 5, 0, time.UTC)
+func TestFixedMinuteRates(t *testing.T) {
+	now := time.Date(2026, 12, 13, 0, 0, 59, 0, time.UTC)
 	at := func(age time.Duration, tool Tool, output, ms int64) Sample {
 		return Sample{Record: Record{At: now.Add(-age).UnixMilli(), Tool: tool, Project: Project{ID: "p"}, Model: "model", Counts: Counts{Input: 1900, Output: output, Read: 1700, Reason: 10}}, GenerationMS: ms}
 	}
 	samples := []Sample{
 		at(0, Codex, 81, 2000), at(59*time.Second, Codex, 61, 500),
 		at(30*time.Second, Claude, 15, 0), at(15*time.Second, Gravity, 21, 0),
-		at(time.Minute, Claude, 50, 0), at(RateHistory-time.Millisecond, Codex, 12, 0),
-		at(RateHistory, Gravity, 20, 0), at(-time.Millisecond, Codex, 30, 100),
+		at(time.Minute, Claude, 50, 0), at(RateHistory-time.Second, Codex, 12, 0),
+		at(RateHistory-time.Second+time.Millisecond, Gravity, 20, 0), at(-time.Millisecond, Codex, 30, 100),
 	}
 	r := Filter{}.Rates(samples, now)
 	if r.ByModel["model"] != r.Current() || r.ByProject[Project{ID: "p"}] != r.Current() {
@@ -83,7 +83,7 @@ func TestRollingRates(t *testing.T) {
 	}
 	if n, ok := r.Current().Generation(); !ok || n != 56 || r.Current().Timed != 2 || r.Current().Responses != 4 ||
 		r.Current().Total() != 7778 || r.Points[RatePoints-2].Total() != 1950 || r.Points[0].Total() != 1912 {
-		t.Fatalf("rolling rate %+v", r)
+		t.Fatalf("calendar minute %+v", r)
 	}
 	if _, ok := r.ByTool[Claude].Generation(); ok || r.ByTool[Claude].Total() != 1915 {
 		t.Fatal("untimed response")
@@ -97,7 +97,7 @@ func TestRollingRates(t *testing.T) {
 		}
 	}
 	if !NextRateChange(samples[:2], now).Equal(now.Add(time.Second)) ||
-		!NextRateChange(samples[5:6], now).Equal(now.Add(time.Millisecond)) || !NextRateChange(samples[6:7], now).IsZero() ||
+		!NextRateChange(samples[5:6], now).Equal(now.Add(time.Second)) || !NextRateChange(samples[6:7], now).IsZero() ||
 		!NextRateChange(samples[7:], now).Equal(now.Add(time.Millisecond)) || !NextRateChange(nil, now).IsZero() {
 		t.Fatal("incorrect timer boundary")
 	}
@@ -107,5 +107,32 @@ func TestRollingRates(t *testing.T) {
 	single.Output = 1
 	if _, ok := (Filter{}).Rates([]Sample{partial, single}, now).Current().Generation(); ok {
 		t.Fatal("insufficient output")
+	}
+}
+
+func TestRefreshDoesNotRebucketPreviousMinutes(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 0, 0, 0, 0, time.FixedZone("local", 8*3600))
+	var data []Sample
+	for _, seconds := range []int{-120, -91, -60, -1, 0, 5, 35} {
+		data = append(data, Sample{Record: Record{At: t0.Add(time.Duration(seconds) * time.Second).UnixMilli(), Counts: Counts{Input: 1, Output: 2}}, GenerationMS: int64(200 + seconds)})
+	}
+	before := Filter{}.Rates(data, t0.Add(5*time.Second))
+	after := Filter{}.Rates(data, t0.Add(35*time.Second))
+	if before.Minute != t0 || before.Minute != after.Minute || before.Current().Total() != 6 || after.Current().Total() != 9 {
+		t.Fatal("only the open minute should accumulate", before, after)
+	}
+	for i := 0; i < RatePoints-1; i++ {
+		if before.Points[i] != after.Points[i] {
+			t.Fatal("history moved inside a minute", i)
+		}
+	}
+	next := Filter{}.Rates(data, t0.Add(time.Minute))
+	for i := 1; i < RatePoints; i++ {
+		if next.Points[i-1] != after.Points[i] {
+			t.Fatal("expected exactly one shift", i)
+		}
+	}
+	if !NextRateChange(data, t0.Add(35*time.Second)).Equal(t0.Add(time.Minute)) {
+		t.Fatal("unnecessary wakeup before boundary")
 	}
 }

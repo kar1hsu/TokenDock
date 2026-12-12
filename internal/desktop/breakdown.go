@@ -99,7 +99,7 @@ func tableHeader(label string, live bool) {
 		for i, c := range cells {
 			title := c.title
 			if live {
-				title = []string{"生成 tok/s", "消耗 tok/min", "缓存命中率", "今日 Token", "今日占比"}[i]
+				title = []string{"生成 tok/s", "本分钟用量", "缓存命中率", "今日 Token", "今日占比"}[i]
 			}
 			word(title, 12, s.Medium, muted).Style(s.TextAlign(s.End), cellWidth(i))
 		}
@@ -264,7 +264,7 @@ func (v *view) rankingRows(page int, state *statsReport) {
 			} else {
 				v.model.Set(it.name)
 			}
-			v.navigate(overview)
+			v.navigate(trends)
 		})
 		b.Children(func() {
 			ui.Row().Style(row, equal, s.Gap(10), s.TextColor(muted)).Children(func() {

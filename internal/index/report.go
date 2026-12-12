@@ -68,7 +68,7 @@ func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
 	defer rows.Close()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	from, to := midnight.AddDate(0, 0, -29).UnixMilli(), midnight.AddDate(0, 0, 1).UnixMilli()
-	recent := now.Add(-usage.RateHistory).UnixMilli()
+	recent := usage.TrendStart(now).UnixMilli()
 	type key struct {
 		tool       usage.Tool
 		project    usage.Project
@@ -94,7 +94,7 @@ func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
 		}
 		if enabled {
 			activity.Add(session, clock, v)
-			if v.At > recent && v.At <= now.UnixMilli() {
+			if v.At >= recent && v.At <= now.UnixMilli() {
 				out.Recent = append(out.Recent, v)
 			}
 		}
