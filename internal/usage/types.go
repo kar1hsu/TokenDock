@@ -98,12 +98,16 @@ type Cursor struct {
 	Previous             *Counts
 	Fork                 bool
 	Start                bool
+	Window               *TurnWindow `json:",omitempty"`
 }
 
 type Parser struct {
 	Tool   Tool
 	Salt   string
 	Cursor Cursor
+	// Timing may accompany a completion record without an additional
+	// accounting event. It is valid until the next call to Parse.
+	Timing *Timing
 }
 
 func Digest(salt string, fields ...string) string {
@@ -160,7 +164,7 @@ func (p *Parser) event(at int64, id string, counts Counts) *Event {
 	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts}, ID: id, Turn: p.Cursor.Turn}
 }
 
-// Bucket is the smallest unit returned to the UI. It never includes request
+// Bucket groups historical usage by local hour. It never includes request
 // IDs, absolute paths, or unstructured content.
 type Bucket struct {
 	Tool    Tool

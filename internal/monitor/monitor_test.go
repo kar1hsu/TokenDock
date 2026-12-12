@@ -99,7 +99,7 @@ func TestWorkerLifecycle(t *testing.T) {
 	next(func(s *Snapshot) bool { return s.Error != "" && !s.HasSources() })
 	cmd(Enable)
 	first := next(func(s *Snapshot) bool { return total(s) == 4 && s.Error == "" })
-	if initial.HasSources() || len(first.Aliases) != 1 {
+	if initial.HasSources() || len(first.Aliases) != 1 || len(first.Recent) != 1 || first.Recent[0].Total() != 4 {
 		t.Fatal("snapshot was mutated or project omitted")
 	}
 	var listener job
@@ -114,13 +114,16 @@ func TestWorkerLifecycle(t *testing.T) {
 	write(12)
 	listener.notify()
 	next(func(s *Snapshot) bool { return total(s) == 15 })
-	if total(first) != 4 {
+	if total(first) != 4 || first.Recent[0].Total() != 4 {
 		t.Fatal("previous results mutated")
 	}
 	w.Submit(Command{Action: Alias, ProjectID: first.Aliases[0].Project.ID, Title: "  Studio  "})
 	next(func(s *Snapshot) bool { return len(s.Rows) == 1 && s.Rows[0].Project.Name == "Studio" })
 	cmd(Pause)
-	next(func(s *Snapshot) bool { return !s.Sources[usage.Claude].Enabled && total(s) == 15 })
+	paused := next(func(s *Snapshot) bool { return !s.Sources[usage.Claude].Enabled && total(s) == 15 })
+	if len(paused.Recent) != 0 {
+		t.Fatal("paused source left in live readout")
+	}
 	select {
 	case <-listener.stop:
 	case <-time.After(5 * time.Second):
@@ -135,5 +138,22 @@ func TestWorkerLifecycle(t *testing.T) {
 	next(func(s *Snapshot) bool { return !s.HasSources() && len(s.Rows) == 0 && len(s.Aliases) == 0 })
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal("original removed")
+	}
+}
+
+func TestClockOnlyPublishesWhenRateChanges(t *testing.T) {
+	start := time.Now()
+	var updates []*Snapshot
+	w := New(nil, nil, func(s *Snapshot) { updates = append(updates, s) })
+	w.state.Time = start
+	w.state.Recent = []usage.Sample{{Record: usage.Record{At: start.UnixMilli(), Tool: usage.Claude, Counts: usage.Counts{Input: 10}}}}
+	w.tick(start.Add(59 * time.Second))
+	w.tick(start.Add(time.Minute))
+	w.tick(start.Add(61 * time.Second))
+	w.tick(start.Add(usage.RateHistory))
+	w.tick(start.Add(usage.RateHistory * 2))
+	if len(updates) != 2 || updates[0].Time != start || updates[0].Now() != start.Add(time.Minute) ||
+		(usage.Filter{}).Rates(updates[0].Recent, updates[0].Now()).Current().Total() != 0 {
+		t.Fatal("expiry or immutable clock", updates)
 	}
 }

@@ -80,13 +80,20 @@ func timestamp(s string) int64 {
 }
 
 func (p *Parser) Parse(line []byte) (*Event, error) {
+	p.Timing = nil
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil, nil
 	}
 	switch p.Tool {
 	case Codex:
-		return p.codex(line)
+		p.rejectToolActivity(line)
+		event, err := p.codex(line)
+		if err != nil {
+			p.Cursor.Window = nil
+		}
+		p.observe(event)
+		return event, err
 	case Claude:
 		return p.claude(line)
 	case Gravity:
@@ -99,14 +106,18 @@ type codexLine struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
 	Payload   struct {
-		ID         string `json:"id"`
-		Type       string `json:"type"`
-		CWD        string `json:"cwd"`
-		Model      string `json:"model"`
-		Fork       string `json:"forked_from_id"`
-		ResponseID string `json:"response_id"`
-		TurnID     string `json:"turn_id"`
-		Usage      tokens `json:"usage"`
+		ID         string      `json:"id"`
+		Type       string      `json:"type"`
+		CWD        string      `json:"cwd"`
+		Model      string      `json:"model"`
+		Fork       string      `json:"forked_from_id"`
+		ResponseID string      `json:"response_id"`
+		TurnID     string      `json:"turn_id"`
+		Duration   *int64      `json:"duration_ms"`
+		First      *int64      `json:"time_to_first_token_ms"`
+		Error      *struct{}   `json:"error"`
+		Usage      tokens      `json:"usage"`
+		TurnUsage  *turnTotals `json:"turn_token_usage"`
 		Info       *struct {
 			Total tokens `json:"total_token_usage"`
 			Last  tokens `json:"last_token_usage"`
@@ -119,7 +130,8 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	// can yield records, even if a user pasted a transcript inside a prompt.
 	if !bytes.Contains(line, []byte("token_count")) && !bytes.Contains(line, []byte("token_usage_record")) &&
 		!bytes.Contains(line, []byte("session_meta")) && !bytes.Contains(line, []byte("turn_context")) &&
-		!bytes.Contains(line, []byte("task_started")) {
+		!bytes.Contains(line, []byte("task_started")) && !bytes.Contains(line, []byte("turn_started")) &&
+		!bytes.Contains(line, []byte("task_complete")) && !bytes.Contains(line, []byte("turn_complete")) {
 		return nil, nil
 	}
 	var l codexLine
@@ -145,7 +157,9 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		}
 		c.Model = modelName(v.Model)
 	case "event_msg":
-		if v.Type != "task_started" && v.Type != "token_count" {
+		switch v.Type {
+		case "task_started", "turn_started", "task_complete", "turn_complete", "token_count":
+		default:
 			return nil, nil
 		}
 	case "token_usage_record":
@@ -154,11 +168,25 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	}
 	if v.TurnID != "" {
 		c.Turn = Digest(p.Salt, c.Session, v.TurnID)
+		if c.Window != nil && c.Window.Turn != c.Turn {
+			c.Window = nil
+		}
 	}
 	if c.Turn == "" {
 		c.Turn = c.Session
 	}
-	if l.Type == "turn_context" || v.Type == "task_started" {
+	if l.Type == "event_msg" && (v.Type == "task_started" || v.Type == "turn_started") {
+		c.Window = nil
+		if start := timestamp(l.Timestamp); start > 0 && v.TurnID != "" {
+			c.Window = &TurnWindow{Turn: c.Turn, Start: start}
+		}
+		return nil, nil
+	}
+	if l.Type == "event_msg" && (v.Type == "task_complete" || v.Type == "turn_complete") {
+		p.finishTurn(l)
+		return nil, nil
+	}
+	if l.Type == "turn_context" {
 		return nil, nil
 	}
 	at := timestamp(l.Timestamp)
@@ -166,6 +194,14 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		count, ok := v.Usage.counts(Codex)
 		if !ok || at == 0 || v.ResponseID == "" {
 			return nil, ErrIncomplete
+		}
+		if c.Window != nil {
+			if v.TurnID == "" {
+				c.Window = nil
+			}
+			if v.TurnUsage != nil && !v.TurnUsage.matches(count) {
+				c.Window = nil
+			}
 		}
 		e := p.event(at, Digest(p.Salt, "response", v.ResponseID), count)
 		if v.Model != "" {
@@ -196,6 +232,12 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	}
 	if delta.Total() == 0 {
 		return nil, nil
+	}
+	if c.Window != nil && c.Window.Modern == "" {
+		last, known := v.Info.Last.counts(Codex)
+		if !known || delta.Input != last.Input || delta.Output != last.Output {
+			c.Window = nil
+		}
 	}
 	key := Digest(p.Salt, "legacy", c.Session, strconv.FormatInt(at, 10), strconv.FormatInt(total.Input, 10), strconv.FormatInt(total.Output, 10))
 	e := p.event(at, key, delta)

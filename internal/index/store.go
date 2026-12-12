@@ -43,6 +43,16 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS events_date ON events(at);
 CREATE INDEX IF NOT EXISTS events_tool_date ON events(tool,at);
 CREATE INDEX IF NOT EXISTS modern_turns ON events(turn_id) WHERE tool='codex' AND legacy=0;
+CREATE TABLE IF NOT EXISTS generation_times(
+ tool TEXT NOT NULL, file_id TEXT NOT NULL, event_id TEXT NOT NULL, elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>0),
+ PRIMARY KEY(tool,file_id,event_id),
+ FOREIGN KEY(tool,file_id,event_id) REFERENCES events(tool,file_id,event_id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS expire_timing AFTER UPDATE OF at,input,output ON events
+WHEN OLD.tool='codex' AND (OLD.at<>NEW.at OR OLD.input<>NEW.input OR OLD.output<>NEW.output)
+BEGIN
+ DELETE FROM generation_times WHERE tool=OLD.tool AND file_id=OLD.file_id AND event_id=OLD.event_id;
+END;
 CREATE TABLE IF NOT EXISTS aliases(id TEXT PRIMARY KEY, title TEXT NOT NULL);
 `
 
@@ -197,17 +207,65 @@ func (s *Store) Aliases(ctx context.Context) ([]Alias, error) {
 	return out, rows.Err()
 }
 
-// Buckets returns at most 30 local calendar days. Keep time zone conversion in
-// Go so DST transitions and user time zone changes do not need a reindex.
-func (s *Store) Buckets(ctx context.Context, now time.Time) ([]usage.Bucket, error) {
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	rows, err := s.db.QueryContext(ctx, `WITH eligible AS (
+// Both charts must agree on the winning response, including archives and
+// the older cumulative events that overlap a per-response Codex record.
+const eligible = `WITH eligible AS (
         SELECT e.*, ROW_NUMBER() OVER (PARTITION BY tool,event_id
           ORDER BY rank DESC, at DESC, output DESC, file_id) AS winner
         FROM events e WHERE at>=? AND at<?
         AND (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
             WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id))
-    ) SELECT at,tool,model,project_id,project_name,COALESCE(a.title,''),
+    ) `
+
+func namedProject(project usage.Project, alias string) usage.Project {
+	if alias != "" {
+		return usage.Project{ID: "alias/" + alias, Name: alias}
+	}
+	if project.ID == "" {
+		project.ID = "unknown"
+	}
+	if project.Name == "" {
+		project.Name = "未归属项目"
+	}
+	return project
+}
+
+// Recent retains response timestamps without request, session or file IDs.
+// Paused sources are still part of history, but never part of a live rate.
+func (s *Store) Recent(ctx context.Context, now time.Time) ([]usage.Sample, error) {
+	rows, err := s.db.QueryContext(ctx, eligible+`
+		SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
+			e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0)
+		FROM eligible e
+		JOIN sources s ON s.tool=e.tool AND s.enabled=1
+		LEFT JOIN aliases a ON a.id=e.project_id
+		LEFT JOIN generation_times g ON (g.tool,g.file_id,g.event_id)=(e.tool,e.file_id,e.event_id)
+		WHERE e.winner=1 ORDER BY e.at`, now.Add(-usage.RateHistory).UnixMilli()+1, now.UnixMilli()+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []usage.Sample
+	for rows.Next() {
+		var a string
+		var v usage.Sample
+		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &a, &v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS); err != nil {
+			return nil, err
+		}
+		v.Project = namedProject(v.Project, a)
+		if v.Model == "" {
+			v.Model = "未知模型"
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// Buckets returns at most 30 local calendar days. Keep time zone conversion in
+// Go so DST transitions and user time zone changes do not need a reindex.
+func (s *Store) Buckets(ctx context.Context, now time.Time) ([]usage.Bucket, error) {
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	rows, err := s.db.QueryContext(ctx, eligible+`SELECT at,tool,model,project_id,project_name,COALESCE(a.title,''),
         input,output,cache_read,cache_write,reasoning,missing,partial
         FROM eligible LEFT JOIN aliases a ON a.id=project_id WHERE winner=1`,
 		midnight.AddDate(0, 0, -29).UnixMilli(), midnight.AddDate(0, 0, 1).UnixMilli())
@@ -232,15 +290,7 @@ func (s *Store) Buckets(ctx context.Context, now time.Time) ([]usage.Bucket, err
 		}
 		t := time.UnixMilli(at).In(now.Location())
 		b.Day, b.Hour = t.Format(time.DateOnly), t.Hour()
-		if a != "" {
-			b.Project = usage.Project{ID: "alias/" + a, Name: a}
-		}
-		if b.Project.ID == "" {
-			b.Project.ID = "unknown"
-		}
-		if b.Project.Name == "" {
-			b.Project.Name = "未归属项目"
-		}
+		b.Project = namedProject(b.Project, a)
 		if b.Model == "" {
 			b.Model = "未知模型"
 		}

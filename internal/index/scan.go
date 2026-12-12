@@ -225,6 +225,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 	defer stmt.Close()
 	n, err := readLines(ctx, stream, !plain, func(line []byte) error {
 		if line == nil {
+			parser.Cursor.Window = nil
 			issues++
 			return nil
 		}
@@ -232,6 +233,11 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		if err != nil {
 			issues++
 			return nil
+		}
+		if timing := parser.Timing; timing != nil {
+			_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO generation_times(tool,file_id,event_id,elapsed_ms) VALUES(?,?,?,?)`,
+				tool, item.id, timing.EventID, timing.Millis)
+			return err
 		}
 		if e == nil {
 			return nil

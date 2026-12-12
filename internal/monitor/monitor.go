@@ -1,5 +1,5 @@
 // Package monitor serializes user operations and refreshes on one background
-// worker. The UI only receives immutable reports, never the input records.
+// worker. The UI receives immutable numeric summaries without raw log lines.
 package monitor
 
 import (
@@ -36,11 +36,21 @@ type Source struct {
 	Busy, Failed bool
 }
 type Snapshot struct {
-	Sources map[usage.Tool]Source
-	Rows    []usage.Bucket
-	Aliases []index.Alias
-	Time    time.Time
-	Error   string
+	Sources  map[usage.Tool]Source
+	Rows     []usage.Bucket
+	Recent   []usage.Sample
+	Aliases  []index.Alias
+	Time     time.Time
+	RateTime time.Time
+	Error    string
+}
+
+// Now advances the rolling window even when the last scan saw no writes.
+func (s *Snapshot) Now() time.Time {
+	if s.RateTime.After(s.Time) {
+		return s.RateTime
+	}
+	return s.Time
 }
 
 func (s *Snapshot) HasSources() bool {
@@ -99,8 +109,21 @@ func (w *Worker) emit() {
 	w.publish(&copy)
 }
 
+func (w *Worker) tick(now time.Time) {
+	next := usage.NextRateChange(w.state.Recent, w.state.Now())
+	if !next.IsZero() && !now.Before(next) {
+		w.state.RateTime = now
+		w.emit()
+	}
+}
+
 func (w *Worker) load(ctx context.Context) error {
-	rows, err := w.db.Buckets(ctx, time.Now())
+	now := time.Now()
+	rows, err := w.db.Buckets(ctx, now)
+	if err != nil {
+		return err
+	}
+	recent, err := w.db.Recent(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -109,6 +132,7 @@ func (w *Worker) load(ctx context.Context) error {
 		return err
 	}
 	w.state.Rows, w.state.Aliases = rows, aliases
+	w.state.Recent, w.state.RateTime = recent, now
 	return nil
 }
 
@@ -136,7 +160,13 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		w.state.Sources[tool] = Source{Status: st}
 	}
 	w.updateWatches(ctx)
-	if w.state.Time.IsZero() || c.Action == Alias || c.Action == Clear {
+	if w.state.Time.IsZero() || c.Action != Refresh {
+		if c.Action == Pause || c.Action == Clear {
+			w.state.Recent = nil
+		}
+		if c.Action == Clear {
+			w.state.Rows, w.state.Aliases = nil, nil
+		}
 		if err = w.load(ctx); err != nil {
 			return err
 		}
@@ -212,6 +242,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 			}
 			src.Progress, src.Busy = p, true
 			w.state.Sources[tool] = src
+			w.state.RateTime = time.Now()
 			w.emit()
 			lastPublish = time.Now()
 		})
@@ -250,14 +281,30 @@ func (w *Worker) Run(ctx context.Context) {
 	}()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	// This only moves existing samples across minute boundaries. No file
+	// system or database polling on the rate clock.
+	clock := time.NewTimer(time.Minute)
+	clock.Stop()
+	defer clock.Stop()
 	initial := true
 	for ctx.Err() == nil {
 		var cmd Command
 		manual := true
 		if !initial {
+			var expiry <-chan time.Time
+			if next := usage.NextRateChange(w.state.Recent, w.state.Now()); !next.IsZero() {
+				// Coalesce bursts of closely spaced responses.
+				clock.Reset(max(250*time.Millisecond, time.Until(next)))
+				expiry = clock.C
+			} else {
+				clock.Stop()
+			}
 			select {
 			case <-ctx.Done():
 				return
+			case <-expiry:
+				w.tick(time.Now())
+				continue
 			case cmd = <-w.commands:
 			case <-w.changes:
 				manual = false
