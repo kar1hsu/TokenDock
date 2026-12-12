@@ -103,8 +103,8 @@ func guide(p *ui.Painter, x1, y1, x2, y2 float32, c s.Color) {
 	p.StrokePath(&path, 1, c)
 }
 
-func chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Counts, known bool) {
-	w, h := float32(213), float32(121)
+func chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Totals, known bool) {
+	w, h := float32(213), float32(142)
 	if !known {
 		w, h = 146, 60
 	}
@@ -122,7 +122,7 @@ func chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Count
 		return
 	}
 	for i, item := range []struct{ label, value string }{
-		{"Token 总量", number(c.Total())}, {"输入", number(c.Input)}, {"输出", number(c.Output)}, {"缓存读取", breakdown(c.Read, c.Missing&usage.NoRead != 0, number)},
+		{"Token 总量", number(c.Total())}, {"输入", number(c.Input)}, {"输出", number(c.Output)}, {"缓存读取", breakdown(c.Read, c.Missing&usage.NoRead != 0, number)}, {"预估费用", costText(c.Cost)},
 	} {
 		yy := box.Y + 42 + float32(i)*21
 		drawLabel(p, item.label, box.X+13, yy, 0, 12, s.Regular, muted)
@@ -135,12 +135,16 @@ func trend(r usage.Report, day usage.Interval, t time.Time, m measure) {
 	values := make([]float64, n)
 	labels := make([]string, n)
 	for i, c := range r.Slots {
-		values[i] = float64(m.value(c))
+		values[i] = float64(m.value(c.Counts))
 		if day == usage.Week || i == n-1 || day == usage.Month && i%5 == 0 || day == usage.Today && i%4 == 0 {
 			labels[i] = chartLabel(day, t, i, n)
 		}
 	}
-	plot(m.title()+"趋势", values, r.Recorded, labels, m.color(), day == usage.Today, false, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	kind := dailyLine
+	if day == usage.Today {
+		kind = usageBars
+	}
+	plot(m.title()+"趋势", values, r.Recorded, labels, m.color(), kind, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		chartTip(p, b, pt.X, pt.Y, chartLabel(day, t, i, n), r.Slots[i], r.Recorded[i])
 	})
 }
@@ -152,8 +156,17 @@ func axisValue(x float64) string {
 	return short(int64(math.Round(x)))
 }
 
-// Connect visual gaps only. Keep the original availability mask for hit
-// testing. A leading or trailing gap has only one adjacent observation.
+type plotKind uint8
+
+const (
+	usageBars plotKind = iota
+	dailyLine
+	cumulativeLine
+	generationLine
+)
+
+// Only a missing generation clock is interpolated. A calendar date
+// without records already has zero recorded tokens in its report slot.
 func connectGaps(points []ui.Point, known []bool) {
 	for i := 0; i < len(points); {
 		if known[i] {
@@ -180,7 +193,7 @@ func connectGaps(points []ui.Point, known []bool) {
 	}
 }
 
-func plot(name string, values []float64, known []bool, labels []string, col s.Color, bars, connect bool, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
+func plot(name string, values []float64, known []bool, labels []string, col s.Color, kind plotKind, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
 	n := len(values)
 	var largest float64
 	for _, value := range values {
@@ -266,7 +279,7 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 				last = i
 			}
 		}
-		if bars {
+		if kind == usageBars {
 			for i, pt := range points {
 				if !known[i] {
 					continue
@@ -279,40 +292,26 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 				}
 				p.FillGradient(box, ui.LinearGradient{From: c, To: c.Alpha(.67), Angle: 180}, min(bw/3, box.H/2))
 			}
-		} else if connect && last >= 0 {
-			// The live generation plot is continuous, but only observations
-			// have a solid marker. Hover values always come from rates.
-			connectGaps(points, known)
+		} else if last >= 0 {
+			// Trace the whole window once, including empty dates at both
+			// edges. The recorded mask still controls markers and tooltips.
+			if kind == generationLine {
+				connectGaps(points, known)
+			}
 			wash(p, points, base, 2.6, col)
 			for i, pt := range points {
-				if !known[i] {
+				switch {
+				case kind == generationLine && !known[i]:
 					mark(p, pt.X, pt.Y, 4, col)
 					mark(p, pt.X, pt.Y, 2.4, paper)
+				case kind == dailyLine && n == int(usage.Week) && known[i]:
+					mark(p, pt.X, pt.Y, 3.9, paper)
+					mark(p, pt.X, pt.Y, 2.45, col)
 				}
-			}
-		} else {
-			// Calendar charts keep missing dates separate.
-			for i := 0; i < n; {
-				if !known[i] {
-					i++
-					continue
-				}
-				end := i + 1
-				for end < n && known[end] {
-					end++
-				}
-				wash(p, points[i:end], base, 2.6, col)
-				for j := i; j < end; j++ {
-					if n == 7 || end == i+1 {
-						mark(p, points[j].X, points[j].Y, 3.9, paper)
-						mark(p, points[j].X, points[j].Y, 2.45, col)
-					}
-				}
-				i = end
 			}
 		}
 		focus := hover
-		if hover < 0 && !bars {
+		if hover < 0 && kind != usageBars {
 			focus = last
 		}
 		if focus < 0 {
@@ -322,7 +321,7 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 		if hover >= 0 {
 			guide(p, pt.X, base-h, pt.X, base, col.Alpha(.60))
 		}
-		if known[focus] && !bars {
+		if known[focus] && kind != usageBars {
 			mark(p, pt.X, pt.Y, 9, col.Alpha(.13))
 			mark(p, pt.X, pt.Y, 5.5, paper)
 			mark(p, pt.X, pt.Y, 3.8, col)
@@ -330,5 +329,38 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 		if hover >= 0 {
 			tooltip(p, b, pt, hover)
 		}
+	})
+}
+
+// The right edge is always the recorded total. Stop at the current hour
+// instead of extrapolating through future hours or creating a new ledger.
+func cumulativeTrend(r usage.Report, now time.Time, m measure) {
+	n := now.Hour() + 2
+	slots := make([]usage.Totals, n)
+	known := make([]bool, n)
+	values := make([]float64, n)
+	labels := make([]string, n)
+	for i := 1; i < n; i++ {
+		slots[i] = slots[i-1].Plus(r.Slots[i-1])
+		known[i] = known[i-1] || r.Recorded[i-1]
+		if i == n-1 {
+			slots[i] = r.Totals
+			known[i] = len(r.ByTool) > 0
+		}
+		values[i] = float64(m.value(slots[i].Counts))
+	}
+	step := (n + 3) / 4
+	for i := 0; i < n-1; i += step {
+		if i == 0 || n-1-i >= step {
+			labels[i] = fmt.Sprintf("%02d:00", i)
+		}
+	}
+	labels[n-1] = "现在"
+	plot(m.title()+"趋势", values, known, labels, m.color(), cumulativeLine, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+		until := fmt.Sprintf("截至 %02d:00", i)
+		if i == n-1 {
+			until = "截至 " + now.Format("15:04")
+		}
+		chartTip(p, b, pt.X, pt.Y, until, slots[i], known[i])
 	})
 }

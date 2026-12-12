@@ -76,9 +76,9 @@ func TestNativeSmoke(t *testing.T) {
 		}
 		t.Fatalf("timeout: %s", label)
 	}
-	waitFor("visible window, native tray and no grants", func() bool {
+	waitFor("realtime trend, native tray and no grants", func() bool {
 		s := d.v.live.Peek()
-		return d.win.IsVisible() && d.tray != nil && s != nil && !s.HasSources() && d.v.page.Peek() == sources
+		return d.win.IsVisible() && d.tray != nil && s != nil && !s.HasSources() && d.v.page.Peek() == trends && d.v.tabs[trends].period.Peek() == livePeriod
 	})
 
 	// Compare actual AppKit bounds including the system's padding.
@@ -88,7 +88,7 @@ func TestNativeSmoke(t *testing.T) {
 			idle = d.tray.Bounds().Width
 			return idle > 0
 		})
-		mygo.RunOnMain(func() { d.tray.SetTitle("381K tok/min") })
+		mygo.RunOnMain(func() { d.tray.SetTitle("381K tokens") })
 		waitFor("previous single-line layout", func() bool {
 			previous = d.tray.Bounds().Width
 			return previous > idle
@@ -97,9 +97,9 @@ func TestNativeSmoke(t *testing.T) {
 		waitFor("reset for compact readouts", func() bool { return d.tray.Bounds().Width == idle })
 	}
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
-	waitFor("synthetic Antigravity consumption", func() bool {
+	waitFor("synthetic Antigravity total", func() bool {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return title == (menuSpeed{consumed: "108", tokens: true})
+		return d.v.page.Peek() == trends && title == (menuSpeed{total: "108"})
 	})
 	if runtime.GOOS == "darwin" {
 		waitFor("single speed takes less space", func() bool {
@@ -108,7 +108,6 @@ func TestNativeSmoke(t *testing.T) {
 		})
 	}
 	mygo.RunOnMain(func() {
-		d.v.navigate(trends)
 		d.v.tabs[trends].setPeriod(1)
 		d.v.tabs[trends].setFilter(usage.Filter{Tool: usage.Gravity})
 		d.win.Close()
@@ -121,7 +120,7 @@ func TestNativeSmoke(t *testing.T) {
 	}
 	waitFor("OS file notification updates the tray in the background", func() bool {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return title == (menuSpeed{consumed: "216", tokens: true})
+		return title == (menuSpeed{total: "216"})
 	})
 	codex := filepath.Join(home, ".codex", "sessions")
 	if err := os.MkdirAll(codex, 0700); err != nil {
@@ -139,7 +138,7 @@ func TestNativeSmoke(t *testing.T) {
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Codex})
 	waitFor("message clock appears before usage or task completion", func() bool {
 		menu, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return menu == (menuSpeed{generated: "≈40"}) && d.v.live.Peek().Activity.Total.Total() == 216
+		return menu == (menuSpeed{generated: "40"}) && d.v.live.Peek().Activity.Total.Total() == 216
 	})
 	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
 {"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","duration_ms":2500}}
@@ -147,9 +146,9 @@ func TestNativeSmoke(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("late usage updates only consumption", func() bool {
+	waitFor("late usage updates only the selected token total", func() bool {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return title == (menuSpeed{generated: "≈40", consumed: "25.9K"}) && d.v.live.Peek().Activity.Total.Total() == 1297
+		return title == (menuSpeed{generated: "40", total: "1.1K"}) && d.v.live.Peek().Activity.Total.Total() == 1297
 	})
 	if d.v.toggleSpeed != nil {
 		waitFor("both speeds take less space", func() bool {
@@ -171,7 +170,7 @@ func TestNativeSmoke(t *testing.T) {
 		snap := d.v.live.Peek()
 		x := snap.Activity.Resolve(d.v.focus.Peek())
 		title, _ := scopedTrayText(snap, d.v.focus.Peek())
-		return x.Total() == 1297 && x.Questions == 2 && title == (menuSpeed{generated: "≈40", consumed: "25.9K"}) && readScope(filepath.Join(home, "app-data", "scope")) == usage.Global
+		return x.Total() == 1297 && x.Questions == 2 && title == (menuSpeed{generated: "40", total: "1.3K"}) && readScope(filepath.Join(home, "app-data", "scope")) == usage.Global
 	})
 	mygo.RunOnMain(func() {
 		a := d.v.live.Peek().Activity
@@ -179,7 +178,7 @@ func TestNativeSmoke(t *testing.T) {
 	})
 	waitFor("pin to one Antigravity session", func() bool {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return title == (menuSpeed{consumed: "216", tokens: true})
+		return title == (menuSpeed{total: "216"})
 	})
 	mygo.RunOnMain(func() { surface.choose(usage.Focus{}); d.show(resumePage) })
 	waitFor("flyout resumes the hidden report with its original period and tool", func() bool {
@@ -195,7 +194,7 @@ func TestNativeSmoke(t *testing.T) {
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Codex})
 	waitFor("removing timed source restores actual untimed count", func() bool {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return title == (menuSpeed{consumed: "216", tokens: true})
+		return title == (menuSpeed{total: "216"})
 	})
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Gravity})
 	waitFor("revocation clears derived data", func() bool { return !d.v.live.Peek().HasSources() && len(d.v.live.Peek().Rows) == 0 })

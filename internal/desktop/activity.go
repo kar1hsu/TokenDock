@@ -158,40 +158,35 @@ func amountParts(m usage.Metrics, format func(int64) string) [4]string {
 	return [4]string{format(m.Input), breakdown(m.Read, m.Missing&usage.NoRead != 0, format), breakdown(m.Output, m.Partial, format), breakdown(m.Reason, m.Missing&usage.NoReason != 0, format)}
 }
 
-// Use the same two clocks in both surfaces. Unknown durations have a visible
-// explanation and never turn into zero, a cross-turn fallback or a timer.
+// Keep the reading order identical across scopes and providers, including
+// when only a timing sample or only the usage ledger has arrived.
 func readings(m usage.Metrics, tray bool) {
 	type stat struct{ title, value, unit, hint, badge string }
-	gen := stat{"生成速度", generation.text(m.Rate, true), "tok/s", genHint(m), "估算"}
-	use := stat{"消耗速度", consumedSpeed(m), "tok/min", usageHint(m), ""}
+	gen := stat{"生成速度", generationText(m.Rate), "tok/s", genHint(m), "估算"}
 	if m.Timed == 0 {
 		gen.badge = "未计时"
 	}
-	if m.Measured == 0 {
-		use.badge = "未计时"
-		if m.Partial {
-			use.badge = "用量不全"
-		}
-	} else if m.Measured < m.Questions || m.Unassigned > 0 {
-		use.badge = "部分"
+	exact := totalText(m, number)
+	total := stat{"Token 总量", exact, "", "输入与输出合计 " + exact + " tokens，含缓存读取和推理。", ""}
+	if len(exact) > 10 {
+		total.value = totalText(m, short)
 	}
-	stats := []stat{gen, use}
-	if m.Timed == 0 && m.Measured > 0 {
-		stats[0], stats[1] = use, gen
+	if m.Responses == 0 {
+		total.badge = "待记录"
+		total.hint = "尚未收到这次回答的用量记录。"
+	} else if m.Partial {
+		total.badge = "部分"
 	}
+	stats := []stat{gen, total}
 	if !tray {
-		value := totalText(m, number)
-		exact := value
-		if len(value) > 9 {
-			value = totalText(m, short)
+		fee := stat{"预估费用", costText(m.Cost), "", costHint(m.Cost), ""}
+		switch {
+		case m.Cost.Unpriced > 0 && m.Cost.Priced == 0:
+			fee.badge = "未定价"
+		case m.Cost.Partial || m.Cost.Unpriced > 0:
+			fee.badge = "部分"
 		}
-		badge := ""
-		if m.Responses == 0 {
-			badge = "等待用量记录"
-		} else if m.Partial {
-			badge = "部分"
-		}
-		stats = append(stats, stat{"Token 总量", value, "", "输入与输出合计 " + exact + " tokens，含缓存读取和推理。", badge})
+		stats = append(stats, fee)
 	}
 	height, gap, sz := 86, 21, 32
 	if tray {
@@ -210,8 +205,12 @@ func readings(m usage.Metrics, tray bool) {
 			}
 			ui.Column().Style(equal, s.Gap(5)).Tooltip(it.hint).Children(func() {
 				ui.Row().Style(row, s.Gap(5)).Children(func() {
-					if i == 0 && it.value != "—" {
-						dot(flame, 6)
+					if i == 0 {
+						marker := flame
+						if it.value == "—" {
+							marker = axis
+						}
+						dot(marker, 6)
 					}
 					word(it.title, 12, s.Medium, bodyText)
 					if it.badge != "" {
@@ -235,7 +234,7 @@ func readings(m usage.Metrics, tray bool) {
 
 func countsStrip(m usage.Metrics) {
 	size := ui.Current().Size()
-	ui.Row().Style(row, s.Background(canvas), s.Radius(10), s.Height(67), s.MarginTop(8), s.NoShrink(true), s.PaddingX(16), s.Gap(13)).Children(func() {
+	ui.Row().Style(row, s.Background(canvas), s.Radius(10), s.Height(67), s.MarginTop(8), s.NoShrink(true), s.PaddingX(16), s.Gap(12), s.When(func() bool { return size.Get().Width < 1000 }, s.Gap(8))).Children(func() {
 		vals := amountParts(m, number)
 		shorts := amountParts(m, short)
 		labels := []string{"输入", "其中缓存读取", "输出", "其中推理"}
@@ -256,7 +255,7 @@ func countsStrip(m usage.Metrics) {
 					text, compact, hint = vals[i], shorts[i], vals[i]
 				}
 				ui.Text(func() string {
-					if len(text) > 12 || (len(labels) == 5 && len(text) > 9 && size.Get().Width < 1030) {
+					if len(text) > 12 || len(labels) == 5 && len(text) > 9 && size.Get().Width < 1030 {
 						return compact
 					}
 					return text
@@ -280,7 +279,7 @@ var detailRow = s.Of(row, s.PaddingX(11), s.Gap(7), s.Radius(8), s.Width(s.Fill)
 func detailsHeader(first string) {
 	ui.Row().Style(detailRow, s.Height(30), s.Background(canvas)).Children(func() {
 		word(first, 11, s.Medium, muted).Style(nameCell)
-		for _, txt := range []string{"生成 tok/s", "消耗 tok/min", "输入", "输出", "Token 总量"} {
+		for _, txt := range []string{"生成 tok/s", "Token 总量", "输入", "输出", "预估费用"} {
 			word(txt, 11, s.Medium, muted).Style(equal, s.TextAlign(s.End))
 		}
 	})
@@ -289,14 +288,14 @@ func detailsHeader(first string) {
 func metricCells(m usage.Metrics) {
 	vals := amountParts(m, short)
 	tips := amountParts(m, number)
-	hints := []string{genHint(m), usageHint(m), tips[0], tips[2], totalText(m, number) + backgroundHint(m)}
+	hints := []string{genHint(m), totalText(m, number) + backgroundHint(m), tips[0], tips[2], costHint(m.Cost)}
 	total := totalText(m, number)
 	if len(total) > 10 {
 		total = totalText(m, short)
 	}
-	for i, val := range []string{estimate(generation.text(m.Rate, true)), consumedSpeed(m), vals[0], vals[2], total} {
+	for i, val := range []string{estimate(generationText(m.Rate)), total, vals[0], vals[2], costText(m.Cost)} {
 		col, w := bodyText, s.Regular
-		if i == 4 {
+		if i == 1 {
 			col, w = ink, s.Semibold
 		}
 		if val == "—" {

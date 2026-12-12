@@ -30,8 +30,8 @@ func TestAnswerKeysAndWeightedClocks(t *testing.T) {
 	if x, ok := a.Total.Generation(); !ok || x != 35 {
 		t.Fatal("wrong weighted generation", x)
 	}
-	if x, ok := a.Total.Consumption(); !ok || x != 1944 {
-		t.Fatal("unknown duration affected measured consumption", x)
+	if a.Total.DurationMS != 5000 {
+		t.Fatal("unknown duration affected measured answer time", a.Total.DurationMS)
 	}
 	if a.ByTool[Claude].Total() != 100 || a.ByTool[Codex].Total() != 162 {
 		t.Fatal("tool attribution")
@@ -97,5 +97,33 @@ func TestCodexOnlyUsesExplicitThreadRelationships(t *testing.T) {
 				t.Fatal("stale thread after new header")
 			}
 		})
+	}
+}
+
+func TestTimingCoverageCountsQuestionsIndependentlyOfUsage(t *testing.T) {
+	var b ActivityBuilder
+	add := func(session, turn string, messages int) {
+		clock := Boundary{Turn: turn}
+		r := Record{Tool: Codex, Model: "gpt-5.3-codex", Counts: Counts{Input: 100, Output: 40}}
+		b.Add(session, clock, Sample{Record: r})
+		for i := 0; i < messages; i++ {
+			b.Add(session, clock, Sample{Record: Record{Tool: Codex}, MessageTokens: 20, GenerationMS: 1000})
+		}
+	}
+	add("s", "timed", 3)
+	add("s", "missing", 0)
+	add("s", "", 0)
+	add("other", "q", 1)
+	b.Add("bg", Boundary{Turn: "c", RootSession: "s", RootTurn: "missing"}, Sample{
+		Record: Record{Tool: Codex, Counts: Counts{Output: 10}}, GenerationMS: 100,
+	})
+	a := b.Build()
+	if m := a.Resolve(Focus{Scope: Conversation, Session: "codex/s"}); m.TimedQuestions != 1 || m.Questions != 2 || m.Timed != 3 || m.Unassigned != 1 || m.Cost.Priced != 3 || m.Cost.Unpriced != 1 {
+		t.Fatalf("wrong session coverage %+v", m.Metrics)
+	}
+	for _, m := range []Metrics{a.Total, a.ByTool[Codex]} {
+		if m.TimedQuestions != 2 || m.Questions != 3 || m.Timed != 4 || m.Cost.Priced != 4 || m.Cost.Unpriced != 1 {
+			t.Fatalf("wrong aggregate coverage %+v", m)
+		}
 	}
 }

@@ -164,8 +164,13 @@ type Bucket struct {
 	Project Project
 	Day     string
 	Hour    int
-	Counts
+	Totals
 	Partial bool
+}
+
+// Bucket prices a single record before it can be combined with its neighbours.
+func (r Record) Bucket(at time.Time) Bucket {
+	return Bucket{Tool: r.Tool, Model: r.Model, Project: r.Project, Day: at.Format(time.DateOnly), Hour: at.Hour(), Totals: r.Totals(), Partial: r.Partial}
 }
 
 type Interval int
@@ -183,12 +188,12 @@ type Filter struct {
 }
 
 type Report struct {
-	Counts
-	Slots     []Counts
+	Totals
+	Slots     []Totals
 	Recorded  []bool
-	ByTool    map[Tool]Counts
-	ByModel   map[string]Counts
-	ByProject map[Project]Counts
+	ByTool    map[Tool]Totals
+	ByModel   map[string]Totals
+	ByProject map[Project]Totals
 	Partial   bool
 }
 
@@ -200,7 +205,7 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 	if f.Days == Today {
 		slots = 24
 	}
-	r := Report{Slots: make([]Counts, slots), Recorded: make([]bool, slots), ByTool: make(map[Tool]Counts), ByModel: make(map[string]Counts), ByProject: make(map[Project]Counts)}
+	r := Report{Slots: make([]Totals, slots), Recorded: make([]bool, slots), ByTool: make(map[Tool]Totals), ByModel: make(map[string]Totals), ByProject: make(map[Project]Totals)}
 	days := map[string]int{}
 	for i := 0; i < int(f.Days); i++ {
 		days[now.AddDate(0, 0, -i).Format(time.DateOnly)] = int(f.Days) - 1 - i
@@ -217,11 +222,11 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 			ix = b.Hour
 		}
 		r.Recorded[ix] = true
-		r.Slots[ix] = r.Slots[ix].Plus(b.Counts)
-		r.Counts = r.Counts.Plus(b.Counts)
-		r.ByTool[b.Tool] = r.ByTool[b.Tool].Plus(b.Counts)
-		r.ByModel[b.Model] = r.ByModel[b.Model].Plus(b.Counts)
-		r.ByProject[b.Project] = r.ByProject[b.Project].Plus(b.Counts)
+		r.Slots[ix] = r.Slots[ix].Plus(b.Totals)
+		r.Totals = r.Totals.Plus(b.Totals)
+		r.ByTool[b.Tool] = r.ByTool[b.Tool].Plus(b.Totals)
+		r.ByModel[b.Model] = r.ByModel[b.Model].Plus(b.Totals)
+		r.ByProject[b.Project] = r.ByProject[b.Project].Plus(b.Totals)
 		r.Partial = r.Partial || b.Partial
 	}
 	return r

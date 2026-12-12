@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -165,27 +164,6 @@ func durationText(ms int64) string {
 	return fmt.Sprintf("%d 分 %d 秒", seconds/60, seconds%60)
 }
 
-func consumedSpeed(m usage.Metrics) string {
-	v, ok := m.Consumption()
-	if !ok {
-		return "—"
-	}
-	if v < 1 {
-		return "<1"
-	}
-	return glance(int64(math.Round(v)))
-}
-
-func usageHint(m usage.Metrics) string {
-	if m.Measured == 0 && m.Partial {
-		return "仅有部分用量，暂不计算每分钟消耗。"
-	}
-	if m.Measured == 0 {
-		return "缺少完整问答耗时，无法计算每分钟消耗。"
-	}
-	return fmt.Sprintf("%d 次有计时的问答，共 %s tokens，合计耗时 %s。包含工具执行，不计问答之间的空闲。", m.Measured, number(m.MeasuredTokens), durationText(m.DurationMS))
-}
-
 func backgroundHint(m usage.Metrics) string {
 	if m.BackgroundTokens == 0 {
 		return ""
@@ -194,10 +172,14 @@ func backgroundHint(m usage.Metrics) string {
 }
 
 func genHint(m usage.Metrics) string {
-	if m.Timed == 0 {
-		return "缺少回复生成时长，无法计算生成速度。工具执行时间不计入生成速度。"
+	hint := "缺少回复生成时长，无法计算生成速度。"
+	if m.Timed > 0 {
+		hint = fmt.Sprintf("按 %d 条可计时回复的生成时长加权估算。", m.Timed)
 	}
-	return fmt.Sprintf("按 %d 条可计时回复的生成时长加权估算。", m.Timed) + backgroundHint(m)
+	if m.Questions > 1 {
+		hint += fmt.Sprintf("\n%d / %d 问有生成计时。", m.TimedQuestions, m.Questions)
+	}
+	return hint + backgroundHint(m)
 }
 
 func focusTitle(x usage.Selection) string {

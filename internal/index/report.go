@@ -191,9 +191,10 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 			continue
 		}
 		t := time.UnixMilli(v.At).In(now.Location())
-		key := bucketKey{v.Tool, v.Project, v.Model, t.Format(time.DateOnly), t.Hour()}
+		bucket := v.Record.Bucket(t)
+		key := bucketKey{v.Tool, v.Project, v.Model, bucket.Day, bucket.Hour}
 		k := entry{clock.Turn, key}
-		group.hours = addBucket(group.hours, positions, k, usage.Bucket{Tool: v.Tool, Project: v.Project, Model: v.Model, Day: key.day, Hour: key.hour, Counts: v.Counts, Partial: v.Partial})
+		group.hours = addBucket(group.hours, positions, k, bucket)
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -209,7 +210,7 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 func addBucket[K comparable](rows []usage.Bucket, indices map[K]int, k K, v usage.Bucket) []usage.Bucket {
 	if i, ok := indices[k]; ok {
 		b := &rows[i]
-		b.Counts = b.Counts.Plus(v.Counts)
+		b.Totals = b.Totals.Plus(v.Totals)
 		b.Partial = b.Partial || v.Partial
 		return rows
 	}

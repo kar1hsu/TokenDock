@@ -31,20 +31,20 @@ func TestSwitchLiveChartsAndFilter(t *testing.T) {
 			}
 		}
 	}
-	expect("生成速度", "估算", "86", "tok/s", "分钟用量", "tok", "生成速度 · tok/s")
+	expect("生成速度", "估算", "86", "tok/s", "今日总量", "tok", "生成速度 · tok/s")
 	click("模型分析")
-	expect("生成 tok/s", "本分钟用量", "≈86")
+	expect("生成 tok/s", "今日总量", "≈86")
 	click("展开 gpt-5.3-codex")
 	expect("生成速度 · tok/s")
 	click("收起 gpt-5.3-codex")
 	click("项目统计")
-	expect("生成 tok/s", "本分钟用量", "≈86")
+	expect("生成 tok/s", "今日总量", "≈86")
 	click("展开 Orbit API")
 	expect("生成速度 · tok/s")
 	click("收起 Orbit API")
 	click("用量趋势")
-	click("查看分钟用量")
-	expect("分钟用量 · tok")
+	click("查看今日总量")
+	expect("今日累计用量")
 	click("查看生成速度")
 	expect("生成速度 · tok/s")
 	if err := tt.Hover("生成速度趋势"); err != nil {
@@ -57,14 +57,14 @@ func TestSwitchLiveChartsAndFilter(t *testing.T) {
 	click("筛选工具")
 	click("Claude Code")
 	click("应用筛选")
-	expect("分钟用量 · tok")
+	expect("今日累计用量")
 	if tt.HasText("估算") || v.tabs[trends].filter.Peek().Tool != usage.Claude {
 		t.Fatal(tt.Texts())
 	}
 	click("重置")
 	expect("生成速度 · tok/s")
 	click("查看输入 Token趋势")
-	expect("输入 Token · 按分钟", "返回速度")
+	expect("输入 Token · 今日累计", "返回速度")
 	click("返回速度")
 	expect("生成速度 · tok/s")
 	click("今日")
@@ -99,6 +99,7 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 		b.Input *= 295
 		b.Read = b.Input * 96 / 100
 		b.Output *= 10
+		b.Totals = usage.Record{Model: b.Model, Counts: b.Counts}.Totals()
 		rows = append(rows, b)
 	}
 	d.Rows = rows
@@ -124,7 +125,7 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	}
 	d.Activity = builder.Build()
 	title, tip := scopedTrayText(d, usage.Focus{})
-	if title.generated != "" || title.consumed == "" || !title.tokens || strings.Contains(tip, "tok/min") || !strings.Contains(tip, "部分数据") || strings.Contains(tip, "tok/s") {
+	if title.generated != "" || title.total == "" || strings.Contains(tip, "tok/min") || !strings.Contains(tip, "部分数据") || strings.Contains(tip, "tok/s") {
 		t.Fatal(title, tip)
 	}
 	v := newView()
@@ -136,13 +137,13 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	if title, ok := main.Find("更多选项"); !ok || title.X+title.W > 880-138 {
 		t.Fatal("Windows controls overlap", title)
 	}
-	if !main.HasText("分钟用量 · tok") || main.HasText("估算") || !main.HasText("tok/s") {
+	if !main.HasText("今日累计用量") || main.HasText("估算") || !main.HasText("tok/s") {
 		t.Fatal(main.Texts())
 	}
-	a, _ := main.Find("查看分钟用量")
+	a, _ := main.Find("查看今日总量")
 	b, _ := main.Find("查看生成速度")
-	if a.X >= b.X {
-		t.Fatal("fallback must be primary")
+	if b.X >= a.X {
+		t.Fatal("generation must stay on the left even when the plot shows usage")
 	}
 	snapshot(t, "windows-small", main.Image())
 	panel := ui.NewTesterWith(v.panel, popW, popH, ui.TesterOptions{Dark: true})
@@ -163,7 +164,7 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	idle.RateTime = now.Add(usage.RateHistory)
 	v.apply(&idle)
 	main.Frame()
-	if !main.HasText("近 15 分钟暂无记录") {
+	if !main.HasText("近 15 分钟无生成计时") {
 		t.Fatal(main.Texts())
 	}
 	if got, _ := scopedTrayText(&idle, usage.Focus{}); got != title {
@@ -186,7 +187,7 @@ func TestTrayTitleBoundaries(t *testing.T) {
 	d := demo(time.Now())
 	// Answer scope never expires because a trend minute changed.
 	d.RateTime = d.Time.Add(54 * time.Second)
-	if s, _ := scopedTrayText(d, usage.Focus{}); s.generated != "≈86" || s.consumed == "" {
+	if s, _ := scopedTrayText(d, usage.Focus{}); s.generated != "86" || s.total == "" {
 		t.Fatal(s)
 	}
 	d.Sources = map[usage.Tool]monitor.Source{}
@@ -217,15 +218,23 @@ func TestTrendKeepsMetricAndExplainsGaps(t *testing.T) {
 	v.apply(d)
 	v.navigate(trends)
 	main := ui.NewTester(v.main, 1040, 712)
-	if !main.HasText("分钟用量 · tok") {
+	if !main.HasText("今日累计用量") {
 		t.Fatal(main.Texts())
 	}
 	next := *d
+	tap(t, main, "查看今日总量")
+	a, _ := main.Find("查看生成速度")
+	b, _ := main.Find("查看今日总量")
 	next.RateTime = stamp.Add(30 * time.Second)
 	next.Recent = append(next.Recent, usage.Sample{Record: usage.Record{At: next.RateTime.UnixMilli(), Tool: usage.Codex}, MessageTokens: 324, GenerationMS: 4000})
 	v.apply(&next)
 	main.Frame()
-	if !main.HasText("分钟用量 · tok") {
+	a2, _ := main.Find("查看生成速度")
+	b2, _ := main.Find("查看今日总量")
+	if a.X >= b.X || a2.X != a.X || b2.X != b.X {
+		t.Fatal("live readings moved after late timing", a, b, a2, b2)
+	}
+	if !main.HasText("今日累计用量") {
 		t.Fatal("new sample replaced the selected chart")
 	}
 	tap(t, main, "查看生成速度")
@@ -300,15 +309,15 @@ func TestGenerationBaselineIsDisplayOnly(t *testing.T) {
 	}{
 		{"idle", usage.Rate{}, true, true},
 		{"explicit zero", usage.Rate{Responses: 1}, true, true},
-		{"untimed", usage.Rate{Responses: 1, Counts: usage.Counts{Input: 3}}, true, false},
+		{"untimed", usage.Rate{Responses: 1, Totals: usage.Totals{Counts: usage.Counts{Input: 3}}}, true, false},
 		{"partial", usage.Rate{Responses: 1, Partial: true}, true, false},
 		{"source offline", usage.Rate{}, false, false},
 	} {
-		v, ok := generation.value(tc.rate, tc.monitored)
+		v, ok := generationPoint(tc.rate, tc.monitored)
 		if v != 0 || ok != tc.baseline {
 			t.Fatalf("%s: got %v, %v", tc.name, v, ok)
 		}
-		if _, measured := tc.rate.Generation(); measured || generation.text(tc.rate, tc.monitored) != "—" {
+		if _, measured := tc.rate.Generation(); measured || generationText(tc.rate) != "—" {
 			t.Fatal("chart baseline used as a speed sample", tc.name)
 		}
 	}
@@ -358,7 +367,7 @@ func TestGenerationTrendBridgesUntimedMinutes(t *testing.T) {
 	}
 	r := usage.Filter{}.Rates(d.Recent, now)
 	missed := r.Points[12]
-	if _, ok := missed.Generation(); ok || generation.text(missed, true) != "—" || missed.Total() != 101 || idleMinute(missed, true) {
+	if _, ok := missed.Generation(); ok || generationText(missed) != "—" || missed.Total() != 101 || idleMinute(missed, true) {
 		t.Fatal("a visual bridge became a measurement")
 	}
 	screen.SetScale(2)
@@ -381,5 +390,62 @@ func TestConnectGapsOnlyMovesUntimedCoordinates(t *testing.T) {
 	connectGaps(allMissing, []bool{false, false})
 	if allMissing[0].Y != 5 || allMissing[1].Y != 9 {
 		t.Fatal("fabricated observation")
+	}
+}
+
+func TestTotalsReplaceMinuteUsageEverywhere(t *testing.T) {
+	now := time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local)
+	d := demo(now)
+	v := newView()
+	v.apply(d)
+	main := ui.NewTester(v.main, 1040, 712)
+	tray := ui.NewTester(v.panel, popW, popH)
+	verify := func() {
+		t.Helper()
+		sel := d.Activity.Resolve(v.focus.Peek())
+		menu, tip := scopedTrayText(d, v.focus.Peek())
+		if menu.total != totalText(sel.Metrics, glance) || strings.Contains(tip, "≈") {
+			t.Fatal(menu, tip)
+		}
+		tray.Frame()
+		all := strings.Join(main.Texts(), " ") + " " + strings.Join(tray.Texts(), " ") + " " + tip
+		for _, key := range []string{"tok/min", "分钟用量", "每分钟", "消耗速度", "消耗 tok"} {
+			if strings.Contains(all, key) {
+				t.Fatalf("%s still visible on %s", key, sections[v.page.Peek()])
+			}
+		}
+	}
+	total := short(today(d).Total())
+	current := usage.Filter{}.Rates(d.Recent, d.Now()).Current()
+	if total == short(current.Total()) || !main.HasText(total) || !main.HasText("今日总量") || main.HasText(short(current.Total())) {
+		t.Fatalf("today=%s minute=%s on %v", total, short(current.Total()), main.Texts())
+	}
+	verify()
+	tap(t, main, "查看今日总量")
+	verify()
+	next := *d
+	next.RateTime = now.Add(10 * time.Minute)
+	v.apply(&next)
+	main.Frame()
+	if !main.HasText(total) || !main.HasText("今日累计用量") {
+		t.Fatal("a clock tick changed daily totals", main.Texts())
+	}
+	for _, label := range []string{"模型分析", "展开 gpt-5.3-codex", "项目统计", "展开 Orbit API", "用量总览", "当前会话", "全局", "单次问答"} {
+		tap(t, main, label)
+		verify()
+	}
+}
+
+func TestTodayResetsBeforeNextFileChange(t *testing.T) {
+	now := time.Date(2026, 12, 12, 23, 59, 45, 0, time.Local)
+	d := demo(now)
+	before := today(d)
+	d.RateTime = now.Add(time.Minute)
+	r := filteredReport(d, usage.Filter{Days: usage.Today}, true)
+	if before.Total() == 0 || today(d).Total() != 0 || r.totals.Total() != 0 || r.totals.Cost.Priced != 0 || r.available(cumulative) || !r.available(generation) {
+		t.Fatal("previous-day amounts must reset while recent timing stays available")
+	}
+	if d.Activity.Resolve(usage.Focus{}).Total() == 0 {
+		t.Fatal("midnight must not reset the most recent answer")
 	}
 }

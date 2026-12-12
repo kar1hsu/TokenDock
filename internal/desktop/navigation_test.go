@@ -89,7 +89,7 @@ func TestFilterDraftAndPageIsolation(t *testing.T) {
 	tt := ui.NewTester(v.main, 1040, 712)
 	tray := ui.NewTester(v.panel, popW, popH)
 	tab := v.tabs[trends]
-	clicks(t, tt, "用量趋势", "查看分钟用量", "筛选", "筛选工具", "Claude Code")
+	clicks(t, tt, "用量趋势", "查看今日总量", "筛选", "筛选工具", "Claude Code")
 	if tab.filter.Peek() != (usage.Filter{}) || !tt.HasText("应用筛选") {
 		t.Fatal("draft was applied prematurely")
 	}
@@ -111,7 +111,7 @@ func TestFilterDraftAndPageIsolation(t *testing.T) {
 	if tt.HasText("应用筛选") || tab.filter.Peek() != want {
 		t.Fatal("outside click committed a reset")
 	}
-	clicks(t, tt, "查看分钟用量", "近 7 天", "查看输出 Token趋势", "近 30 天", "近 30 天")
+	clicks(t, tt, "查看今日总量", "近 7 天", "查看输出 Token趋势", "近 30 天", "近 30 天")
 	if tab.history.Peek() != outputView || !tt.HasText("返回总量") {
 		t.Fatal("period changed chart choice")
 	}
@@ -126,7 +126,7 @@ func TestFilterDraftAndPageIsolation(t *testing.T) {
 		t.Fatal("lost report when window resumed")
 	}
 	clicks(t, tt, "实时")
-	if !tt.HasText("分钟用量 · tok") {
+	if !tt.HasText("今日累计用量") {
 		t.Fatal("live chart changed on return")
 	}
 	clicks(t, tt, "重置", "筛选", "筛选工具", "Codex", "筛选模型", "gemini-3-pro", "应用筛选")
@@ -152,14 +152,14 @@ func TestStableLiveMetricAndToolClicks(t *testing.T) {
 	for _, m := range []measure{inputView, outputView, readView} {
 		label := "查看" + m.title() + "趋势"
 		clicks(t, tt, label, label, "实时")
-		if tab.period.Peek() != livePeriod || tab.liveMode.Peek() != m || !tt.HasText(m.title()+" · 按分钟") {
+		if tab.period.Peek() != livePeriod || tab.liveMode.Peek() != m || !tt.HasText(m.title()+" · 今日累计") {
 			t.Fatal("live chart changed range", m)
 		}
 	}
-	snapshot(t, "minute-detail", tt.Image())
-	clicks(t, tt, "查看分钟用量", "查看输出 Token趋势", "返回速度")
-	if !tt.HasText("分钟用量 · tok") {
-		t.Fatal("did not restore last speed metric")
+	snapshot(t, "cumulative-detail", tt.Image())
+	clicks(t, tt, "查看今日总量", "查看输出 Token趋势", "返回总量")
+	if !tt.HasText("今日累计用量") {
+		t.Fatal("did not restore the cumulative chart")
 	}
 	timeBox, _ := tt.Find("时间范围")
 	y := rowY(t, tt, "查看 Claude Code")
@@ -219,7 +219,7 @@ func TestPerSessionSelectionAndComparison(t *testing.T) {
 	s1 := d.Activity.Sessions[0]
 	name1 := "会话 " + sessionTitle(&s1) + " " + s1.Tool.Name() + " " + localStamp(s1.Last)
 	name2 := "会话 " + sessionTitle(&s1) + " Claude Code 12/12 17:15"
-	clicks(t, tt, "逐问生成速度", "上一组", "对比第 89 问")
+	clicks(t, tt, "用量总览", "逐问生成速度", "上一组", "对比第 89 问")
 	pin := v.focus.Peek()
 	if pin.Turn != s1.Answers[11].ID {
 		t.Fatal("wrong pin")
@@ -295,9 +295,9 @@ func TestMultipleDisclosuresStayLocal(t *testing.T) {
 	tt.SetScale(2)
 	snapshot(t, "model-detail@2x", tt.Image())
 	tt.SetScale(1)
-	clicks(t, tt, "明细分钟用量", "展开 claude-sonnet-4-6")
+	clicks(t, tt, "明细今日总量", "展开 claude-sonnet-4-6")
 	tt.Frame()
-	if len(v.tabs[models].details) != 2 || v.tabs[models].details["gpt-5.3-codex"].pref.Peek() != consumption {
+	if len(v.tabs[models].details) != 2 || v.tabs[models].details["gpt-5.3-codex"].pref.Peek() != cumulative {
 		t.Fatal("other disclosure closed or changed")
 	}
 	clicks(t, tt, "用量趋势", "近 7 天", "模型分析")
@@ -385,5 +385,29 @@ func TestRenameAndRevokeWithInactiveTabs(t *testing.T) {
 	tt.Frame()
 	if v.focus.Peek().Session != "" || len(v.answers) > 0 || len(v.tabs[projects].details) > 0 || v.tabs[trends].filter.Peek() != (usage.Filter{}) {
 		t.Fatal("revoked data retained navigation state")
+	}
+}
+
+func TestTrendDefaultOnLaunch(t *testing.T) {
+	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
+	v := newView()
+	tt := ui.NewTester(v.main, 1040, 712)
+	if v.page.Peek() != trends {
+		t.Fatal("window must open on trends before the first snapshot")
+	}
+	v.apply(d)
+	tt.Frame()
+	if v.page.Peek() != trends || v.tabs[trends].period.Peek() != livePeriod || !tt.HasText("生成速度 · tok/s") {
+		t.Fatal("expected the realtime trend on launch")
+	}
+	clicks(t, tt, "用量总览")
+	next := *d
+	next.RateTime = d.Time.Add(time.Minute)
+	v.apply(&next)
+	tt.Frame()
+	tray := ui.NewTester(v.panel, popW, popH)
+	clicks(t, tray, "打开面板")
+	if v.page.Peek() != overview {
+		t.Fatal("resuming a running window must keep the chosen tab")
 	}
 }

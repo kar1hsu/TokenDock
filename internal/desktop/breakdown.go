@@ -11,12 +11,9 @@ import (
 
 func sparkline(r usage.Report, m measure) {
 	ui.Box().Style(s.Width(94), s.Height(36)).Draw(func(p *ui.Painter, b ui.Rect) {
-		var largest int64
+		largest := int64(1)
 		for _, c := range r.Slots {
-			largest = max(largest, m.value(c))
-		}
-		if largest <= 0 {
-			return
+			largest = max(largest, m.value(c.Counts))
 		}
 		if len(r.Slots) == 24 {
 			// The day still has future hours. Use ticks instead of
@@ -24,7 +21,7 @@ func sparkline(r usage.Report, m measure) {
 			step := b.W / 24
 			for i, c := range r.Slots {
 				x := b.X + (float32(i)+.5)*step
-				h := (b.H - 2) * float32(m.value(c)) / float32(largest)
+				h := (b.H - 2) * float32(m.value(c.Counts)) / float32(largest)
 				color := m.color()
 				if !r.Recorded[i] {
 					color = ink.Alpha(.12)
@@ -35,23 +32,10 @@ func sparkline(r usage.Report, m measure) {
 		}
 		points := make([]ui.Point, len(r.Slots))
 		for i, c := range r.Slots {
-			points[i] = ui.Point{X: b.X + float32(i)*b.W/float32(len(points)-1), Y: b.Y + b.H - 2 - float32(m.value(c))*float32(b.H-4)/float32(largest)}
+			points[i] = ui.Point{X: b.X + float32(i)*b.W/float32(len(points)-1), Y: b.Y + b.H - 2 - float32(m.value(c.Counts))*float32(b.H-4)/float32(largest)}
 		}
-		for i := 0; i < len(points); {
-			if !r.Recorded[i] {
-				i++
-				continue
-			}
-			end := i + 1
-			for end < len(points) && r.Recorded[end] {
-				end++
-			}
-			if end == i+1 {
-				mark(p, points[i].X, points[i].Y, 1.8, m.color())
-			}
-			wash(p, points[i:end], b.Y+b.H, 1.8, m.color())
-			i = end
-		}
+		// Match the full daily chart, including unreported dates on the baseline.
+		wash(p, points, b.Y+b.H-2, 1.8, m.color())
 	})
 }
 
@@ -82,64 +66,89 @@ func cacheRing(c usage.Counts, col s.Color, compact func() bool) {
 	})
 }
 
-var tableStyle = s.Of(row, s.PaddingX(12), s.Gap(14), s.Radius(9), s.TextColor(axis), s.NoShrink(true), s.Hover(s.Background(canvas)))
-var cells = []struct {
-	title string
-	width int
-}{{"输入", 108}, {"输出", 98}, {"缓存命中率", 101}, {"Token 总量", 140}, {"用量占比", 157}}
+var tableStyle = s.Of(row, s.PaddingX(12), s.Gap(11), s.Radius(9), s.TextColor(axis), s.NoShrink(true), s.Hover(s.Background(canvas)))
 
-func cellWidth(i int) s.Attr {
+type tableColumn struct {
+	title        string
+	wide, narrow int
+}
+
+var liveColumns = []tableColumn{
+	{"生成 tok/s", 110, 90},
+	{"今日总量", 148, 130},
+	{"缓存命中率", 104, 89},
+	{"今日预估", 112, 98},
+	{"今日占比", 146, 120},
+}
+var historyColumns = []tableColumn{
+	{"输入", 88, 74}, {"输出", 86, 73}, {"缓存命中率", 86, 75},
+	{"Token 总量", 130, 116}, {"预估费用", 104, 86}, {"用量占比", 135, 103},
+}
+
+func columns(live bool) []tableColumn {
+	if live {
+		return liveColumns
+	}
+	return historyColumns
+}
+
+func (c tableColumn) width() s.Attr {
 	size := ui.Current().Size()
-	return s.Of(s.Width(cells[i].width), s.When(func() bool { return size.Get().Width < 972 }, s.Width([]int{88, 90, 85, 127, 129}[i])))
+	return s.Of(s.Width(c.wide), s.When(func() bool { return size.Get().Width < 972 }, s.Width(c.narrow)))
 }
 
 func tableHeader(label string, live bool) {
 	ui.Row().Style(tableStyle, s.Height(32), s.Background(canvas)).Children(func() {
 		word(label, 12, s.Medium, muted).Style(equal)
-		for i, c := range cells {
-			title := c.title
-			if live {
-				title = []string{"生成 tok/s", "本分钟用量", "缓存命中率", "今日 Token", "今日占比"}[i]
-			}
-			word(title, 12, s.Medium, muted).Style(s.TextAlign(s.End), cellWidth(i))
+		for _, c := range columns(live) {
+			word(c.title, 12, s.Medium, muted).Style(s.TextAlign(s.End), c.width())
 		}
 		ui.Box().Style(s.Width(13))
 	})
 }
 
-func emptyCells(status string) {
-	for i := range cells {
+func emptyCells(status string, live bool) {
+	cells := columns(live)
+	for i, c := range cells {
 		text := "—"
-		if i == 4 {
+		if i == len(cells)-1 {
 			text = status
 		}
-		word(text, 12, s.Regular, axis).Style(cellWidth(i), s.TextAlign(s.End))
+		word(text, 12, s.Regular, axis).Style(c.width(), s.TextAlign(s.End))
 	}
 }
 
-func tableCounts(c usage.Counts, total int64, col s.Color, speed *usage.Rate, active bool) {
-	for i, n := range []int64{c.Input, c.Output, c.Read, c.Total()} {
-		txt, color, weight, hint := short(n), bodyText, s.Regular, number(n)
-		if speed != nil && i < 2 {
-			kind := []speedKind{generation, consumption}[i]
-			txt, hint = kind.text(*speed, active), kind.hint(*speed, active)
-			if i == 0 {
-				txt = estimate(txt)
-			}
-			if txt == "—" {
-				color = axis
-			}
+func tableCounts(c usage.Totals, total int64, col s.Color, speed *usage.Rate) {
+	cells := columns(speed != nil)
+	cell := func(text, hint string, weight s.Weight, color s.Color) {
+		if text == "—" {
+			color = axis
 		}
-		if i == 2 {
-			txt = cacheRate(c)
-			hint = "缓存读取  " + breakdown(c.Read, c.Missing&usage.NoRead != 0, number)
-		}
-		if i == 3 {
-			txt, color, weight = number(n), ink, s.Semibold
-		}
-		word(txt, 13, weight, color).Style(num, s.TextAlign(s.End), cellWidth(i)).Tooltip(hint)
+		word(text, 13, weight, color).Style(num, s.TextAlign(s.End), cells[0].width()).Tooltip(hint)
+		cells = cells[1:]
 	}
-	ui.Row().Style(row, cellWidth(4), s.PaddingLeft(12)).Children(func() {
+	sum := func() {
+		text := number(c.Total())
+		if speed != nil && speed.Timed > 0 && c == (usage.Totals{}) {
+			cell("—", "已收到计时，等待今日用量记录。", s.Semibold, ink)
+			return
+		}
+		cell(text, "输入与输出合计 "+text, s.Semibold, ink)
+	}
+	if speed != nil {
+		cell(estimate(generationText(*speed)), generationHint(*speed), s.Regular, bodyText)
+		sum()
+	} else {
+		for _, n := range []int64{c.Input, c.Output} {
+			cell(short(n), number(n), s.Regular, bodyText)
+		}
+	}
+	cell(cacheRate(c.Counts), "缓存读取  "+breakdown(c.Read, c.Missing&usage.NoRead != 0, number), s.Regular, bodyText)
+	if speed == nil {
+		sum()
+	}
+	cell(costText(c.Cost), costHint(c.Cost), s.Medium, bodyText)
+	ui.Row().Style(row, cells[0].width(), s.PaddingLeft(7)).Children(func() {
 		ui.Box().Style(equal, s.Height(6), s.Radius(3), s.Background(ink.Alpha(.075))).Draw(func(p *ui.Painter, b ui.Rect) {
 			if total == 0 || c.Total() == 0 {
 				return
@@ -207,7 +216,7 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 				}
 				ui.Row().Style(tableStyle, s.Height(52), s.Hover(s.Background(paper))).Children(func() {
 					word(label, 13, s.Semibold, ink).Style(equal)
-					tableCounts(state.totals.Counts, state.totals.Total(), bodyText, total, tracking(state.snapshot, state.filter.Tool))
+					tableCounts(state.totals.Totals, state.totals.Total(), bodyText, total)
 					ui.Box().Style(s.Width(13))
 				})
 			})
@@ -216,33 +225,22 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 }
 
 type rankItem struct {
-	id, name        string
-	count           usage.Counts
-	speed           usage.Rate
-	total           int64
-	live, monitored bool
+	id, name string
+	count    usage.Totals
+	speed    usage.Rate
+	total    int64
+	live     bool
 }
 
 func (tab *reportTab) rankingRows(page int, state *statsReport) []rankItem {
-	d, f, r, o, rates := state.snapshot, state.filter, state.totals, state.options, state.rates
+	r, o, rates := state.totals, state.options, state.rates
 	items := []rankItem{}
-	var active usage.Report
-	if rates != nil {
-		var rows []usage.Bucket
-		for _, b := range d.Rows {
-			if tracking(d, b.Tool) {
-				rows = append(rows, b)
-			}
-		}
-		active = f.Report(rows, d.Time)
-	}
 	if page == models {
 		for name, c := range r.ByModel {
 			it := rankItem{id: name, name: name, count: c, total: r.Total(), live: rates != nil}
 			if rates != nil {
 				speed := rates.ByModel[name]
 				it.speed = speed
-				_, it.monitored = active.ByModel[name]
 			}
 			items = append(items, it)
 		}
@@ -252,7 +250,6 @@ func (tab *reportTab) rankingRows(page int, state *statsReport) []rankItem {
 			if rates != nil {
 				speed := rates.ByProject[p]
 				it.speed = speed
-				_, it.monitored = active.ByProject[p]
 			}
 			items = append(items, it)
 		}
@@ -262,9 +259,6 @@ func (tab *reportTab) rankingRows(page int, state *statsReport) []rankItem {
 		// the pointer. New items go below the existing rows.
 		if a, b := tab.order[items[i].id], tab.order[items[j].id]; len(tab.details) > 0 && a != b {
 			return b == 0 || a != 0 && a < b
-		}
-		if rates != nil && items[i].speed.Total() != items[j].speed.Total() {
-			return items[i].speed.Total() > items[j].speed.Total()
 		}
 		if items[i].count.Total() == items[j].count.Total() {
 			return items[i].name < items[j].name

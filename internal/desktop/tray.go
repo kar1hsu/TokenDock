@@ -17,7 +17,7 @@ func today(snap *monitor.Snapshot) usage.Report {
 	if snap == nil {
 		return usage.Report{}
 	}
-	return usage.Filter{Days: usage.Today}.Report(snap.Rows, snap.Time)
+	return usage.Filter{Days: usage.Today}.Report(snap.Rows, snap.Now())
 }
 
 // Keep wide numbers readable in small spaces.
@@ -67,23 +67,14 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 	if x.Responses > 0 {
 		tip += " · " + totalText(x.Metrics, number) + " tok" + backgroundHint(x.Metrics)
 	}
-	if g := generation.text(x.Rate, true); g != "—" {
-		menu.generated = estimate(g)
-		tip += "\n生成速度 " + menu.generated + " tok/s"
+	if g := generationText(x.Rate); g != "—" {
+		menu.generated = g
+		tip += "\n生成速度 " + menu.generated + " tok/s（估算）"
 	}
-	if c := consumedSpeed(x.Metrics); c != "—" {
-		menu.consumed = c
-		tip += "\n消耗速度 " + c + " tok/min"
-		if x.Measured < x.Questions || x.Unassigned > 0 {
-			tip += "（有计时的问答）"
-		}
-	} else if x.Responses > 0 {
-		menu.consumed = totalText(x.Metrics, glance)
-		menu.tokens = true
-		if x.Partial {
-			tip += "\n仅有部分用量"
-		} else {
-			tip += "\n缺少完整问答耗时"
+	if x.Responses > 0 {
+		menu.total = totalText(x.Metrics, glance)
+		if x.Cost.Priced > 0 {
+			tip += "\n预估费用 " + costText(x.Cost)
 		}
 	}
 	return menu, tip
@@ -153,12 +144,12 @@ func (v *view) panel() {
 			readings(x.Metrics, true)
 			ui.Box().Style(line, s.Margin(8, 0, 5, 0))
 			ui.Row().Style(row, s.Height(34)).Children(func() {
-				word("Token 总量", 13, s.Medium, bodyText)
+				word("预估费用", 13, s.Medium, bodyText)
 				ui.Spacer()
 				if x.Responses == 0 {
 					word("等待用量记录", 12, s.Medium, muted)
 				} else {
-					word(totalText(x.Metrics, number), 17, s.Semibold, ink).Style(num)
+					word(costText(x.Cost), 16, s.Semibold, ink).Style(num).Tooltip(costHint(x.Cost))
 				}
 			})
 			vals := amountParts(x.Metrics, number)

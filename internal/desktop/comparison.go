@@ -14,13 +14,13 @@ type answerMode int
 const (
 	showList answerMode = iota
 	compareGeneration
-	compareConsumption
 	compareTokens
+	compareCost
 )
 const groupSize = 8
 
 func (mode answerMode) title() string {
-	return [...]string{"问答明细", "生成速度 · tok/s", "消耗速度 · tok/min", "Token 总量 · tok"}[mode]
+	return [...]string{"问答明细", "生成速度 · tok/s", "Token 总量 · tok", "预估费用 · USD"}[mode]
 }
 
 // No interpolation. A column is always exactly one identifiable question,
@@ -32,13 +32,15 @@ func (mode answerMode) value(m usage.Metrics) (float64, string) {
 		if !ok {
 			return 0, "未计时"
 		}
-		return n, estimate(generation.text(m.Rate, true))
-	case compareConsumption:
-		n, ok := m.Consumption()
-		if !ok {
-			return 0, "未计时"
+		return n, estimate(generationText(m.Rate))
+	case compareCost:
+		if m.Responses == 0 {
+			return 0, "待记录"
 		}
-		return n, consumedSpeed(m)
+		if m.Cost.Overflow || m.Cost.Priced == 0 {
+			return 0, "未定价"
+		}
+		return float64(m.Cost.NanoUSD()), costText(m.Cost)
 	default:
 		if m.Responses == 0 {
 			return 0, "待记录"
@@ -67,7 +69,7 @@ func answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode])
 		ui.Spacer()
 		ui.Show(func() bool { x := selected(); return x != nil && x.Questions > 0 }, func() {
 			ui.Row().Style(row, s.Gap(2), s.Padding(2), s.Background(field), s.Radius(8)).Children(func() {
-				for i, title := range []string{"列表", "生成速度", "消耗速度", "用量"} {
+				for i, title := range []string{"列表", "生成速度", "用量", "预估费用"} {
 					m := answerMode(i)
 					on := func() bool { return mode.Get() == m }
 					b := ui.ButtonBase().Label("逐问"+title).Style(s.Height(24), s.PaddingX(9), s.Radius(6), s.TextColor(muted), s.Hover(s.TextColor(ink)), s.When(on, s.Background(paper), lift, s.TextColor(ink))).
@@ -121,15 +123,15 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 	allMissing := true
 	for i := lo; i <= hi; i++ {
 		n, text := mode.value(sess.Answers[total-i].Metrics)
-		if text != "未计时" && text != "待记录" {
+		if text != "未计时" && text != "待记录" && text != "未定价" {
 			allMissing = false
 		}
 		peak = max(peak, n)
 	}
 	if allMissing {
-		title, hint := "这组回答缺少生成计时", "可以切换到消耗速度或用量，查看已有记录。"
-		if mode == compareConsumption {
-			title, hint = "这组回答缺少完整耗时或用量", "可以切换到用量，查看已记录的 Token 数。"
+		title, hint := "这组回答缺少生成计时", "可以切换到用量或预估费用查看已有记录。"
+		if mode == compareCost {
+			title, hint = "这组回答暂无预估费用", "缺少用量记录或模型价格时，费用暂时留空。"
 		}
 		if mode == compareTokens {
 			title, hint = "等待用量记录", "回复计时已到，输入和输出将在用量写入后显示。"
@@ -149,12 +151,11 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 			if mode == compareTokens {
 				hint += backgroundHint(a.Metrics)
 			}
+			if mode == compareCost {
+				hint = label + " · " + localStamp(a.Last) + "\n" + costHint(a.Cost)
+			}
 			if text == "未计时" {
-				if mode == compareGeneration {
-					hint += "\n" + genHint(a.Metrics)
-				} else {
-					hint += "\n" + usageHint(a.Metrics)
-				}
+				hint += "\n" + genHint(a.Metrics)
 			}
 			col, labelColor := pair("#F8B695", "#945031"), bodyText
 			if chosen {
@@ -171,7 +172,7 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 					w := min(float32(36), box.W*.48)
 					h := max(float32(1), box.H-65)
 					inkColor := labelColor
-					if text == "未计时" || text == "待记录" {
+					if text == "未计时" || text == "待记录" || text == "未定价" {
 						inkColor = axis
 					}
 					if val > 0 && peak > 0 {

@@ -15,8 +15,7 @@ type reportTab struct {
 	period            *ui.Signal[int]
 	filter            *ui.Signal[usage.Filter]
 	history, liveMode *ui.Signal[measure]
-	pref              *ui.Signal[speedKind]
-	manualSpeed       bool
+	pref              *ui.Signal[liveChart]
 	scroll            *ui.ScrollState
 	details           map[string]*rowDetail
 	order             map[string]int
@@ -28,7 +27,7 @@ func newReportTab() *reportTab {
 		filter:   ui.NewSignal(usage.Filter{}),
 		history:  ui.NewSignal(totalView),
 		liveMode: ui.NewSignal(totalView),
-		pref:     ui.NewSignal(automatic),
+		pref:     ui.NewSignal(generation),
 		scroll:   ui.NewScrollState(),
 		details:  make(map[string]*rowDetail),
 	}
@@ -59,9 +58,6 @@ func (tab *reportTab) setFilter(f usage.Filter) {
 	}
 	if len(tab.details) == 0 {
 		tab.resetRows()
-	}
-	if !tab.manualSpeed {
-		tab.pref.Set(automatic)
 	}
 	tab.filter.Set(f)
 }

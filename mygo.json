@@ -2,7 +2,7 @@
   "name": "TokenDock",
   "slug": "tokendock",
   "identifier": "com.kar1hsu.tokendock",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "icon": "resources/icon.png",
   "main": "./cmd/tokendock",
   "out": "dist",

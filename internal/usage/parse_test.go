@@ -79,9 +79,9 @@ func TestReport(t *testing.T) {
 	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	var rows []Bucket
 	for i, tool := range Tools {
-		rows = append(rows, Bucket{Tool: tool, Day: "2026-12-12", Hour: 0, Project: Project{"a", "A"}, Model: "same", Counts: Counts{Input: []int64{120, 67, 108}[i]}})
+		rows = append(rows, Bucket{Tool: tool, Day: "2026-12-12", Hour: 0, Project: Project{"a", "A"}, Model: "same", Totals: Totals{Counts: Counts{Input: []int64{120, 67, 108}[i]}}})
 	}
-	rows = append(rows, Bucket{Tool: Codex, Day: "2026-12-05", Hour: 15, Project: Project{"b", "B"}, Counts: Counts{Output: 17}})
+	rows = append(rows, Bucket{Tool: Codex, Day: "2026-12-05", Hour: 15, Project: Project{"b", "B"}, Totals: Totals{Counts: Counts{Output: 17}}})
 	for _, tt := range []struct {
 		f    Filter
 		want int64
@@ -98,7 +98,7 @@ func TestMissingHoursAndExplicitZero(t *testing.T) {
 	now := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC)
 	r := Filter{Days: Today}.Report([]Bucket{
 		{Tool: Codex, Day: "2026-12-12", Hour: 1},
-		{Tool: Codex, Day: "2026-12-12", Hour: 24, Counts: Counts{Input: 42}},
+		{Tool: Codex, Day: "2026-12-12", Hour: 24, Totals: Totals{Counts: Counts{Input: 42}}},
 	}, now)
 	if r.Recorded[0] || !r.Recorded[1] || r.Total() != 0 || len(r.ByTool) != 1 {
 		t.Fatalf("zero and unreported hours not distinct: %+v", r)

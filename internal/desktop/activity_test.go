@@ -32,6 +32,7 @@ func TestOverviewAndTrayUseSharedQuestion(t *testing.T) {
 	app.initScope()
 	v := app.v
 	v.apply(d)
+	v.navigate(overview)
 	main := ui.NewTester(v.main, 1040, 712)
 	tray := ui.NewTester(v.panel, popW, popH)
 	expect := func(scope usage.Scope, value int64) {
@@ -93,7 +94,7 @@ func TestOverviewAndTrayUseSharedQuestion(t *testing.T) {
 	// Keep session identifiers and the example UI out of the saved preference.
 	v.sample()
 	main.Frame()
-	tap(t, main, "全局")
+	clicks(t, main, "用量总览", "全局")
 	if v.sampleFocus.Peek().Scope != usage.Global || v.focus.Peek().Scope != usage.Conversation {
 		t.Fatal("preview changed live scope")
 	}
@@ -130,6 +131,7 @@ func TestActivityScrollAndSelectionAcrossNewAnswer(t *testing.T) {
 	d.Activity = b.Build()
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	main := ui.NewTester(v.main, 1040, 712)
 	// Both independently virtualized lists must stay where the user left them.
 	main.Scroll(ui.Point{X: 122, Y: 500}, 0, 3600)
@@ -187,6 +189,7 @@ func TestUntimedQuestionDoesNotBorrowRates(t *testing.T) {
 	d.Activity = b.Build()
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	main := ui.NewTester(v.main, 880, 610)
 	tray := ui.NewTester(v.panel, popW, popH)
 	if !main.HasText("缺少问答标识") || !tray.HasText("查看会话合计") {
@@ -197,7 +200,7 @@ func TestUntimedQuestionDoesNotBorrowRates(t *testing.T) {
 	if !main.HasText("610") || !tray.HasText("610") {
 		t.Fatal(tray.Texts())
 	}
-	if s, tip := scopedTrayText(d, v.focus.Peek()); !s.tokens || s.consumed != "610" || s.generated != "" || strings.Contains(tip, "tok/min") {
+	if s, tip := scopedTrayText(d, v.focus.Peek()); s.total != "610" || s.generated != "" || strings.Contains(tip, "tok/min") {
 		t.Fatal(s, tip)
 	}
 	sample.At++
@@ -211,10 +214,10 @@ func TestUntimedQuestionDoesNotBorrowRates(t *testing.T) {
 	if !main.HasText("610") || !main.HasText("未计时") || !tray.HasText("610") || main.HasText("1,220") {
 		t.Fatal(main.Texts())
 	}
-	if m, _ := scopedTrayText(&updated, v.focus.Peek()); m != (menuSpeed{consumed: "610", tokens: true}) {
+	if m, _ := scopedTrayText(&updated, v.focus.Peek()); m != (menuSpeed{total: "610"}) {
 		t.Fatal(m)
 	}
-	if a, u, _ := (menuSpeed{consumed: "610", tokens: true}).rows(); a != "610" || u != "tok" {
+	if a, u, _ := (menuSpeed{total: "610"}).rows(); a != "610" || u != "tok" {
 		t.Fatal(a, u)
 	}
 	tap(t, main, answerLabel(updated.Activity.Sessions[0].Answers[0]))
@@ -229,6 +232,7 @@ func TestCompareWholeAnswers(t *testing.T) {
 	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	main := ui.NewTester(v.main, 1040, 712)
 	tap(t, main, "逐问生成速度")
 	if !main.HasText("生成速度 · tok/s") || !main.HasText("对比第 100 问") || main.HasText("本分钟") {
@@ -243,8 +247,8 @@ func TestCompareWholeAnswers(t *testing.T) {
 	if v.focus.Peek().Turn != d.Activity.Sessions[0].Answers[11].ID || !main.HasText("Orbit API · 第 89 问") {
 		t.Fatal("bar failed to pin answer", main.Texts())
 	}
-	tap(t, main, "逐问消耗速度")
-	if !main.HasText("消耗速度 · tok/min") || !main.HasText("对比第 89 问") {
+	tap(t, main, "逐问预估费用")
+	if !main.HasText("预估费用 · USD") || !main.HasText("对比第 89 问") {
 		t.Fatal("lost selection")
 	}
 	tap(t, main, "逐问用量")
@@ -257,8 +261,8 @@ func TestCompareWholeAnswers(t *testing.T) {
 		t.Fatal("pinned answer out of sight", r)
 	}
 	tap(t, main, "回到最新")
-	tap(t, main, "逐问消耗速度")
-	snapshot(t, "compare-consumption", main.Image())
+	tap(t, main, "逐问预估费用")
+	snapshot(t, "compare-cost", main.Image())
 	if len(main.Untracked()) > 0 {
 		t.Fatalf("untracked %v", main.Untracked())
 	}
@@ -267,6 +271,7 @@ func TestCostOnlyAnswerAndCompactWindow(t *testing.T) {
 	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	picked := d.Activity.Sessions[1]
 	if picked.Tool != usage.Claude {
 		t.Fatal("expected sample with a known turn clock")
@@ -276,14 +281,16 @@ func TestCostOnlyAnswerAndCompactWindow(t *testing.T) {
 	main.SetTitleBar(ui.TitleBar{Height: 56, Right: 138, Bottom: 56})
 	main.Frame()
 	menu, tip := scopedTrayText(d, v.focus.Peek())
-	if menu.generated != "" || menu.consumed == "" || menu.tokens || strings.Contains(tip, "tok/s") || !main.HasText("未计时") {
+	if menu.generated != "" || menu.total == "" || strings.Contains(tip, "tok/s") || !main.HasText("未计时") {
 		t.Fatal("borrowed generation from a different session", menu, tip)
 	}
 	if title, ok := main.Find("更多选项"); !ok || title.X+title.W > 880-138 {
 		t.Fatal("window controls overlap", title)
 	}
-	if use, _ := main.Find("消耗速度"); use.X > 485 {
-		t.Fatal("consumption should be primary", use)
+	gen, hasGen := main.Find("生成速度")
+	use, hasUse := main.Find("Token 总量")
+	if !hasGen || !hasUse || gen.X >= use.X {
+		t.Fatal("generation did not stay on the left", gen, use)
 	}
 	snapshot(t, "answer-untimed", main.Image())
 	tap(t, main, "逐问生成速度")
@@ -314,6 +321,7 @@ func TestBackgroundSubtotalAndSameNameSelection(t *testing.T) {
 	d.Activity = b.Build()
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	panel := ui.NewTester(v.panel, popW, popH)
 	screen := ui.NewTester(v.main, 880, 610)
 	tags := sessionRows(d.Activity)
@@ -323,7 +331,7 @@ func TestBackgroundSubtotalAndSameNameSelection(t *testing.T) {
 	if !screen.HasText("其中后台") || !screen.HasText("500") || !screen.HasText("·  5 个后台任务") || !panel.HasText("其中后台") || !panel.HasText("500") {
 		t.Fatal("missing spend subset", screen.Texts(), panel.Texts())
 	}
-	if menu, tip := scopedTrayText(d, v.focus.Peek()); menu.generated != "≈60" || !strings.Contains(tip, "后台任务 500") {
+	if menu, tip := scopedTrayText(d, v.focus.Peek()); menu.generated != "60" || !strings.Contains(tip, "后台任务 500") {
 		t.Fatal("tray totals", menu, tip)
 	}
 	snapshot(t, "background-small", screen.Image())
@@ -366,6 +374,7 @@ func TestGroupedSessionNavigationAndModels(t *testing.T) {
 	}
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	tt := ui.NewTester(v.main, 1040, 712)
 	if tt.HasText("多个模型") || tt.HasText("多个项目") || !tt.HasText("+1") || !tt.HasText("未归属项目 · 第 1 问") || !tt.HasText("alpha") || !strings.Contains(strings.Join(tt.Texts(), " "), "alpha / beta") {
 		t.Fatal("missing per-question models", tt.Texts())
@@ -439,6 +448,7 @@ func TestReturnToLatestRevealsLastUnknownGroup(t *testing.T) {
 	d.Activity = b.Build()
 	v := newView()
 	v.apply(d)
+	v.navigate(overview)
 	tt := ui.NewTester(v.main, 1040, 712)
 	latest := "会话 未归属项目 Antigravity 12/12 17:21"
 	visible := func() {
@@ -455,4 +465,39 @@ func TestReturnToLatestRevealsLastUnknownGroup(t *testing.T) {
 	tap(t, tt, "会话 Repo 00 Codex 12/12 17:20")
 	tap(t, tt, "回到最新")
 	visible()
+}
+
+func TestStableSpeedColumns(t *testing.T) {
+	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
+	v := newView()
+	v.apply(d)
+	v.navigate(overview)
+	main := ui.NewTester(v.main, 1040, 712)
+	tray := ui.NewTester(v.panel, popW, popH)
+	positions := func(tt *ui.Tester) [2]float32 {
+		t.Helper()
+		tt.Frame()
+		a, ok := tt.Find("生成速度")
+		b, ok2 := tt.Find("Token 总量")
+		if !ok || !ok2 || a.X >= b.X {
+			t.Fatal("missing or reordered metrics", a, b)
+		}
+		return [2]float32{a.X, b.X}
+	}
+	x, y := positions(main), positions(tray)
+	for _, session := range d.Activity.Sessions[:3] {
+		for _, scope := range []usage.Scope{usage.Conversation, usage.Latest, usage.Global} {
+			v.focus.Set(usage.Focus{Session: session.ID, Scope: scope})
+			if positions(main) != x || positions(tray) != y {
+				t.Fatalf("moved headings for %s, scope %d", session.Tool, scope)
+			}
+			if scope == usage.Conversation && session.Tool == usage.Claude {
+				if !main.HasText("未计时") || !tray.HasText("未计时") {
+					t.Fatal("generation duration was guessed")
+				}
+				snapshot(t, "session-untimed", main.Image())
+				snapshot(t, "panel-untimed", tray.Image())
+			}
+		}
+	}
 }

@@ -109,7 +109,7 @@ func (v *view) sample() {
 	v.saved, v.browsing = v.browsing, newBrowsing()
 	v.sampleFocus.Set(usage.Focus{})
 	v.preview.Set(demo(time.Now()))
-	v.navigate(overview)
+	v.navigate(trends)
 }
 
 func (v *view) exitSample() {

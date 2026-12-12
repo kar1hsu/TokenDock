@@ -8,24 +8,19 @@ import (
 )
 
 // Fixed widths keep the other menu extras still as digits change.
-// When the answer clock is missing, show the measured count with its unit.
+// A lone reading uses the second line for its unit.
 type menuSpeed struct {
-	generated, consumed string
-	tokens              bool
+	generated, total string
 }
 
 func (m menuSpeed) rows() (top, bottom string, width int) {
-	unit := "tok/min"
-	if m.tokens {
-		unit = "tok"
-	}
 	switch {
-	case m.generated != "" && m.consumed != "":
-		return m.generated + " tok/s", m.consumed + " " + unit, 52
+	case m.generated != "" && m.total != "":
+		return m.generated + " tok/s", m.total + " tok", 52
 	case m.generated != "":
 		return m.generated, "tok/s", 32
-	case m.consumed != "":
-		return m.consumed, unit, 32
+	case m.total != "":
+		return m.total, "tok", 32
 	default:
 		return "", "", 0
 	}
@@ -39,7 +34,7 @@ func (m menuSpeed) template() []byte {
 	if width == 0 {
 		return trayImage(true)
 	}
-	pair := m.generated != "" && m.consumed != ""
+	pair := m.generated != "" && m.total != ""
 	return statusPNG(width, 18, func(p *ui.Painter, b ui.Rect) {
 		for i, line := range []string{top, bottom} {
 			size := float32(9)

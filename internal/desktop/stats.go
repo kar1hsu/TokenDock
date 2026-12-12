@@ -94,7 +94,7 @@ func (v *view) report(tab *reportTab) *statsReport {
 }
 
 func filteredReport(d *monitor.Snapshot, f usage.Filter, live bool) *statsReport {
-	r := f.Report(d.Rows, d.Time)
+	r := f.Report(d.Rows, d.Now())
 	result := &statsReport{snapshot: d, filter: f, totals: r}
 	if !live {
 		return result
@@ -105,12 +105,12 @@ func filteredReport(d *monitor.Snapshot, f usage.Filter, live bool) *statsReport
 	// Keep yesterday's active rows visible, without adding to today's totals.
 	for k := range recent.ByModel {
 		if _, ok := r.ByModel[k]; !ok {
-			r.ByModel[k] = usage.Counts{}
+			r.ByModel[k] = usage.Totals{}
 		}
 	}
 	for k := range recent.ByProject {
 		if _, ok := r.ByProject[k]; !ok {
-			r.ByProject[k] = usage.Counts{}
+			r.ByProject[k] = usage.Totals{}
 		}
 	}
 	result.rates = &recent
@@ -125,9 +125,6 @@ func (v *view) statsPage(page int) {
 	if page == projects {
 		v.aliasEditor(aliases)
 	}
-	if page == trends {
-		rememberSpeed(data, pref)
-	}
 	size := ui.Current().Size()
 	compact := func() bool { return size.Get().Height < 675 }
 	ui.Row().Style(row, s.NoShrink(true), s.Height(108), s.When(compact, s.Height(92))).Children(func() {
@@ -138,12 +135,12 @@ func (v *view) statsPage(page int) {
 			}
 			d, f, report, rates := state.snapshot, state.filter, state.totals, state.rates
 			if page == trends && rates != nil {
-				speedHeader(rates, tracking(d, f.Tool), tab)
+				speedHeader(state, tab)
 				return
 			}
-			dates := dateRange(d.Time, f.Days)
+			dates := dateRange(d.Now(), f.Days)
 			if rates != nil {
-				dates = "本分钟生成速度、消耗量与今日用量"
+				dates = "生成速度与今日累计用量"
 			}
 			if page != trends {
 				label := fmt.Sprintf("%d 个模型", len(report.ByModel))
@@ -194,7 +191,7 @@ func (v *view) statsPage(page int) {
 		}
 		d, f, r, rates := state.snapshot, state.filter, state.totals, state.rates
 		// A message can arrive before today's first token usage record.
-		if len(r.ByTool) == 0 && (rates == nil || !anySpeeds(rates)) {
+		if len(r.ByTool) == 0 && (rates == nil || !hasGeneration(rates)) {
 			v.emptyReport(d, tab)
 			return
 		}
@@ -205,12 +202,10 @@ func (v *view) statsPage(page int) {
 		m := metric.Get()
 		ui.Row().Style(s.Grow(1), s.MinHeight(140), s.Gap(30), s.When(compact, s.Gap(22))).Children(func() {
 			ui.Column().Style(equal, s.Height(s.Fill)).Children(func() {
-				if rates != nil && m != totalView {
-					minuteTrend(rates, m, tracking(d, f.Tool), func() { tab.liveMode.Set(totalView) })
-				} else if rates != nil {
-					speedTrend(rates, pref.Get(), r, d, tracking(d, f.Tool))
+				if rates != nil {
+					liveTrend(state, pref.Get(), m, func() { tab.liveMode.Set(totalView) })
 				} else {
-					trend(r, f.Days, d.Time, m)
+					trend(r, f.Days, d.Now(), m)
 				}
 			})
 			metrics(r, metric, rates != nil)
@@ -225,7 +220,7 @@ func (v *view) statsPage(page int) {
 			all := filteredReport(d, base, rates != nil)
 			r, rates = all.totals, all.rates
 		}
-		v.toolsTable(d, r, f, compact, rates)
+		v.toolsTable(d, r, f, compact, rates, state.totals.Cost)
 	})
 }
 
@@ -264,7 +259,7 @@ func (v *view) emptyReport(d *monitor.Snapshot, tab *reportTab) {
 }
 
 func (v *view) empty(snap *monitor.Snapshot) {
-	title, body := "暂无可统计的记录", "开启本机数据来源后，这里会显示用量趋势和分布。"
+	title, body := "查看生成速度与用量趋势", "选择本机数据来源，或先用示例数据体验统计面板。"
 	if snap.HasSources() {
 		title, body = "当前范围没有记录", "可在数据来源中检查本地日志和用量字段。"
 	}
@@ -310,6 +305,13 @@ func breakdown(n int64, missing bool, format func(int64) string) string {
 func metrics(r usage.Report, mode *ui.Signal[measure], live bool) {
 	size := ui.Current().Size()
 	compact := func() bool { return size.Get().Height < 675 }
+	waiting := live && len(r.ByTool) == 0
+	detail := func(label string, n int64, missing usage.Missing) string {
+		if waiting {
+			return label + "  —"
+		}
+		return label + "  " + breakdown(n, r.Missing&missing != 0, short)
+	}
 	ui.Column().Style(s.Width(276), s.When(func() bool { return size.Get().Width < 950 }, s.Width(245)),
 		s.Height(s.Fill), s.Padding(5), s.Radius(16), s.Background(canvas), s.NoShrink(true)).Children(func() {
 		for i, stat := range []struct {
@@ -317,22 +319,28 @@ func metrics(r usage.Report, mode *ui.Signal[measure], live bool) {
 			label, value, detail, tip string
 			ic                        *ui.SVG
 		}{
-			{inputView, "输入", short(r.Input), "缓存写入  " + breakdown(r.Write, r.Missing&usage.NoWrite != 0, short), "输入 " + number(r.Input), inIcon},
-			{outputView, "输出", short(r.Output), "其中推理  " + breakdown(r.Reason, r.Missing&usage.NoReason != 0, short), "输出 " + number(r.Output), outIcon},
-			{readView, "缓存命中率", cacheRate(r.Counts), "缓存读取  " + breakdown(r.Read, r.Missing&usage.NoRead != 0, short), "缓存读取量 ÷ 输入量，缺少明细时不计算比例", cacheIcon},
+			{inputView, "输入", short(r.Input), detail("缓存写入", r.Write, usage.NoWrite), "输入 " + number(r.Input), inIcon},
+			{outputView, "输出", breakdown(r.Output, r.Partial, short), detail("其中推理", r.Reason, usage.NoReason), "输出 " + breakdown(r.Output, r.Partial, number), outIcon},
+			{readView, "缓存命中率", cacheRate(r.Counts), detail("缓存读取", r.Read, usage.NoRead), "缓存读取量 ÷ 输入量，缺少明细时不计算比例", cacheIcon},
 		} {
 			if i > 0 {
 				ui.Box().Style(line, s.MarginX(15))
 			}
-			on := func() bool { return mode.Get() == stat.key }
+			on := func() bool { return !waiting && mode.Get() == stat.key }
 			hint := stat.tip + " · 查看" + stat.key.title() + "趋势"
 			if live {
-				hint = stat.tip + " · 查看近 15 分钟" + stat.key.title()
+				hint = stat.tip + " · 查看今日累计" + stat.key.title()
+			}
+			if waiting {
+				stat.value = "—"
+				hint = "已收到回复计时，等待今日用量记录。"
 			}
 			b := ui.ButtonBase().Style(equal, s.MinHeight(0), s.Align(s.Center), s.Justify(s.Start), s.PaddingX(15), s.Gap(13), s.Radius(12),
-				s.Hover(s.Background(ink.Alpha(.04))), s.When(on, s.Background(stat.key.color().Alpha(.09)))).
-				Label("查看" + stat.key.title() + "趋势").Tooltip(hint).
-				OnClick(func() { mode.Set(stat.key) })
+				s.Hover(s.Background(ink.Alpha(.04))), s.When(on, s.Background(stat.key.color().Alpha(.09))), s.Disabled(s.Opacity(1))).
+				Label("查看" + stat.key.title() + "趋势").Tooltip(hint).Disabled(waiting)
+			if !waiting {
+				b.OnClick(func() { mode.Set(stat.key) })
+			}
 			b.Children(func() {
 				ui.Column().Style(grow, s.Gap(4)).Children(func() {
 					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Children(func() {
@@ -358,24 +366,26 @@ func metrics(r usage.Report, mode *ui.Signal[measure], live bool) {
 	})
 }
 
-func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, compact func() bool, rates *usage.Rates) {
+func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, compact func() bool, rates *usage.Rates, selectedCost usage.Estimate) {
 	ui.Column().Style(s.NoShrink(true), s.Padding(21, 0, 22, 0), s.When(compact, s.Padding(14, 0, 13, 0))).Children(func() {
 		ui.Row().Style(row, s.Height(26), s.MarginBottom(12), s.When(compact, s.MarginBottom(7))).Children(func() {
 			if rates != nil {
 				ui.Text("工具明细").Style(section)
-				ui.Box().Style(s.Width(1), s.Height(12), s.Background(edge), s.MarginX(5))
-				label := "今日用量"
 				if f.Tool != "" {
-					label = "全部工具今日用量"
+					word(f.Tool.Name(), 12, s.Regular, muted)
 				}
-				word(label, 12, s.Regular, muted)
-				word(number(r.Total()), 13, s.Semibold, bodyText).Style(num)
 			} else {
 				ui.Text("工具分布").Style(section)
 				if f.Tool != "" {
-					word("全部工具", 12, s.Regular, muted)
+					word(f.Tool.Name(), 12, s.Regular, muted)
 				}
 			}
+			ui.Box().Style(s.Width(1), s.Height(12), s.Background(edge), s.MarginX(5))
+			label := "预估费用"
+			if rates != nil {
+				label = "今日预估费用"
+			}
+			costSummary(label, selectedCost)
 			ui.Spacer()
 			if f.Tool != "" {
 				action("显示全部工具", closeIcon, quiet, func() { f.Tool = ""; v.tabs[trends].setFilter(f) }).Style(s.TextColor(accent), s.FontSize(12), s.Height(26))
@@ -429,13 +439,13 @@ func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, c
 			b.Children(func() {
 				ui.Row().Style(row, equal, s.Gap(8)).Children(func() { toolIcon(t, 30); word(t.Name(), 14, s.Medium, ink) })
 				if available {
-					tableCounts(c, r.Total(), toolColor(t), speed, tracking(d, t))
+					tableCounts(c, r.Total(), toolColor(t), speed)
 				} else {
 					status := "暂无记录"
 					if !src.Authorized || src.Missing || src.Failed || !src.Enabled {
 						status, _ = statusOf(src)
 					}
-					emptyCells(status)
+					emptyCells(status, rates != nil)
 				}
 				if selected {
 					icon(checkIcon, 13)

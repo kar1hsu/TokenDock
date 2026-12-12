@@ -25,19 +25,12 @@ type Focus struct {
 // resolving message-vs-turn timing within each individual answer.
 type Metrics struct {
 	Rate
-	First, Last                     int64
-	DurationMS, MeasuredTokens      int64
-	BackgroundTokens                int64 // included in Counts
-	Questions, Measured, Unassigned int
-	Model                           string
-	Project                         Project
-}
-
-func (m Metrics) Consumption() (float64, bool) {
-	if m.DurationMS <= 0 || m.Measured == 0 {
-		return 0, false
-	}
-	return float64(m.MeasuredTokens) * 60000 / float64(m.DurationMS), true
+	First, Last                           int64
+	DurationMS                            int64
+	BackgroundTokens                      int64 // included in Counts
+	Questions, TimedQuestions, Unassigned int
+	Model                                 string
+	Project                               Project
 }
 
 type Answer struct {
@@ -242,18 +235,17 @@ func (m *Metrics) note(first, last int64, model string, project Project) {
 
 func (m *Metrics) combine(v Metrics) {
 	m.note(v.First, v.Last, v.Model, v.Project)
-	m.Counts = m.Counts.Plus(v.Counts)
+	m.Totals = m.Totals.Plus(v.Totals)
 	m.Partial = m.Partial || v.Partial
 	m.Responses += v.Responses
 	m.Timed += v.Timed
 	m.generated += v.generated
 	m.ms += v.ms
 	m.FromMessages = m.FromMessages || v.FromMessages
-	m.MeasuredTokens += v.MeasuredTokens
 	m.BackgroundTokens += v.BackgroundTokens
 	m.DurationMS += v.DurationMS
-	m.Measured += v.Measured
 	m.Questions += v.Questions
+	m.TimedQuestions += v.TimedQuestions
 	m.Unassigned += v.Unassigned
 }
 
@@ -298,11 +290,16 @@ func (b *ActivityBuilder) Build() *Activity {
 			m.Unassigned = m.Responses
 		} else {
 			m.Questions = 1
+			// One answer can include several replies and usage events.
+			// Count it once, before attributing any background spend.
+			if m.Timed > 0 {
+				m.TimedQuestions = 1
+			}
 			if part, ok := extras[k]; ok {
 				// Only spend is additive. A delayed review must not change
 				// the primary model, completion order or either clock.
 				m.Partial = m.Partial || part.Partial || m.Responses == 0
-				m.Counts = m.Counts.Plus(part.Counts)
+				m.Totals = m.Totals.Plus(part.Totals)
 				m.Responses += part.Responses
 				m.BackgroundTokens = part.BackgroundTokens
 			}
@@ -316,8 +313,6 @@ func (b *ActivityBuilder) Build() *Activity {
 			}
 			if duration >= 100 && m.Responses > 0 && !m.Partial {
 				m.DurationMS = duration
-				m.MeasuredTokens = m.Total()
-				m.Measured = 1
 			}
 			models := slices.Clone(entry.models)
 			slices.Sort(models)

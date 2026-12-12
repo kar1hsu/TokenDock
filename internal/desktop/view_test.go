@@ -128,11 +128,11 @@ func TestTray(t *testing.T) {
 	tt.SetScale(2)
 	snapshot(t, "tray@2x", tt.Image())
 	tt.SetScale(1)
-	if title, _ := scopedTrayText(d, v.focus.Peek()); title.generated != "≈86" || title.consumed == "" {
+	if title, _ := scopedTrayText(d, v.focus.Peek()); title.generated != "86" || title.total == "" {
 		t.Fatal(title)
 	}
 	d.Sources[usage.Gravity] = monitor.Source{Status: index.Status{Authorized: true, Enabled: true}, Progress: index.Progress{Missing: true}}
-	if title, _ := scopedTrayText(d, v.focus.Peek()); title.generated != "≈86" || title.consumed == "" {
+	if title, _ := scopedTrayText(d, v.focus.Peek()); title.generated != "86" || title.total == "" {
 		t.Fatal(title)
 	}
 	if err := tt.Click("数据来源"); err != nil || v.page.Peek() != sources || v.preview.Peek() != nil {
@@ -155,12 +155,12 @@ func TestPreviewAndOptIn(t *testing.T) {
 			t.Fatalf("click %s: %v %v", label, err, tt.Texts())
 		}
 	}
-	if !tt.HasText("查看示例") {
+	if v.page.Peek() != trends || !tt.HasText("管理来源") || !tt.HasText("查看示例") {
 		t.Fatal(tt.Texts())
 	}
-	snapshot(t, "sources", tt.Image())
+	snapshot(t, "first-launch", tt.Image())
 	click("查看示例")
-	if !tt.HasText("生成速度") || !tt.HasText("退出示例") {
+	if v.page.Peek() != trends || !tt.HasText("生成速度") || !tt.HasText("退出示例") {
 		t.Fatal(tt.Texts())
 	}
 	click("模型分析")
@@ -185,12 +185,20 @@ func TestPreviewAndOptIn(t *testing.T) {
 		t.Fatal("reset failed")
 	}
 	click("退出示例")
-	if v.preview.Peek() != nil || len(cmds) > 0 {
+	if v.page.Peek() != trends || v.preview.Peek() != nil || len(cmds) > 0 {
 		t.Fatal("preview submitted a command")
 	}
+	click("管理来源")
+	snapshot(t, "sources", tt.Image())
 	click("开启 Codex")
 	if len(cmds) != 1 || cmds[0].Tool != usage.Codex || cmds[0].Action != monitor.Enable {
 		t.Fatal(cmds)
+	}
+	v.apply(demo(time.Now()))
+	tt.Frame()
+	click("返回用量趋势")
+	if v.page.Peek() != trends {
+		t.Fatal("unexpected page after enabling a source")
 	}
 }
 

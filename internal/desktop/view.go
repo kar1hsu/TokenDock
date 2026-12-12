@@ -12,7 +12,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.3.1"
+const Version = "0.3.2"
 const (
 	overview = iota
 	trends
@@ -47,7 +47,7 @@ func newView() *view {
 		hideSpeed: ui.NewSignal(false),
 		focus:     ui.NewSignal(usage.Focus{}), sampleFocus: ui.NewSignal(usage.Focus{}),
 		live: ui.NewSignal[*monitor.Snapshot](nil), preview: ui.NewSignal[*monitor.Snapshot](nil),
-		page: ui.NewSignal(overview), errorText: ui.NewSignal(""),
+		page: ui.NewSignal(trends), sourceBack: trends, errorText: ui.NewSignal(""),
 	}
 	v.open = v.navigate
 	return v
@@ -56,8 +56,6 @@ func newView() *view {
 func (v *view) apply(snap *monitor.Snapshot) {
 	if previous := v.live.Peek(); previous != nil {
 		v.liveBrowsing().reconcile(previous, snap)
-	} else if !snap.HasSources() {
-		v.page.Set(sources)
 	}
 	if f := v.focus.Peek(); f.Session != "" {
 		sel := snap.Activity.Resolve(usage.Focus{Session: f.Session, Turn: f.Turn})
@@ -128,6 +126,17 @@ func (v *view) main() {
 				}
 				if page == sources {
 					v.sourcePage()
+					return
+				}
+				if page == trends {
+					ui.Show(func() bool {
+						d := v.current()
+						return d != nil && !d.HasSources()
+					}, func() {
+						ui.Column().Style(centered, s.Grow(1), s.PaddingBottom(56)).Children(func() {
+							ui.Dynamic(func() { v.empty(v.current()) })
+						})
+					}, func() { v.statsPage(page) })
 					return
 				}
 				v.statsPage(page)
@@ -208,9 +217,9 @@ func (v *view) more() {
 		entry := s.Of(quiet, s.Width(s.Fill), s.TextColor(bodyText), s.Justify(s.Start))
 		if runtime.GOOS == "darwin" && v.toggleSpeed != nil {
 			ui.Dynamic(func() {
-				label := "隐藏菜单栏速度"
+				label := "隐藏菜单栏读数"
 				if v.hideSpeed.Get() {
-					label = "显示菜单栏速度"
+					label = "显示菜单栏读数"
 				}
 				action(label, chartIcon, entry, func() { open.Set(false); v.toggleSpeed() })
 			})
@@ -247,9 +256,11 @@ func demo(now time.Time) *monitor.Snapshot {
 				if hour < 8 {
 					factor /= 3
 				}
-				d.Rows = append(d.Rows, usage.Bucket{Tool: t, Day: now.AddDate(0, 0, -day).Format(time.DateOnly), Hour: hour,
+				event := usage.Record{Tool: t,
 					Model: model[i], Project: usage.Project{ID: names[k], Name: names[k]},
-					Counts: usage.Counts{Input: factor * 9, Output: factor * int64(2+(hour*7+i+day*3)%11) / 5, Read: factor * int64(3+i*2), Write: factor / 5, Reason: factor / 3}})
+					Counts: usage.Counts{Input: factor * 9, Output: factor * int64(2+(hour*7+i+day*3)%11) / 5, Read: factor * int64(3+i*2), Write: factor / 5, Reason: factor / 3}}
+				at := now.AddDate(0, 0, -day)
+				d.Rows = append(d.Rows, event.Bucket(time.Date(at.Year(), at.Month(), at.Day(), hour, 0, 0, 0, at.Location())))
 			}
 		}
 	}
@@ -271,7 +282,7 @@ func demo(now time.Time) *monitor.Snapshot {
 				d.Recent = append(d.Recent, usage.Sample{Record: message, MessageTokens: speed * 8, GenerationMS: 8000})
 			}
 			d.Recent = append(d.Recent, usage.Sample{Record: event})
-			d.Rows = append(d.Rows, usage.Bucket{Tool: tool, Day: at.Format(time.DateOnly), Hour: at.Hour(), Model: event.Model, Project: event.Project, Counts: counts})
+			d.Rows = append(d.Rows, event.Bucket(at))
 		}
 	}
 	d.Activity = exampleActivity(d)

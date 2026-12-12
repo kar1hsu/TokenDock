@@ -10,7 +10,7 @@ import (
 // content above the pointer. Only an explicit open can reveal the chart.
 type rowDetail struct {
 	metric *ui.Signal[measure]
-	pref   *ui.Signal[speedKind]
+	pref   *ui.Signal[liveChart]
 }
 
 func (tab *reportTab) disclosure(page int, it rankItem, data *ui.Memo[*statsReport]) {
@@ -29,7 +29,7 @@ func (tab *reportTab) disclosure(page int, it rankItem, data *ui.Memo[*statsRepo
 			if expanded {
 				delete(tab.details, it.id)
 			} else {
-				tab.details[it.id] = &rowDetail{metric: ui.NewSignal(totalView), pref: ui.NewSignal(automatic)}
+				tab.details[it.id] = &rowDetail{metric: ui.NewSignal(totalView), pref: ui.NewSignal(generation)}
 				reveal = true
 			}
 			open.Set(!expanded)
@@ -48,7 +48,7 @@ func (tab *reportTab) disclosure(page int, it rankItem, data *ui.Memo[*statsRepo
 			if it.live {
 				speed = &it.speed
 			}
-			tableCounts(it.count, it.total, flame, speed, it.monitored)
+			tableCounts(it.count, it.total, flame, speed)
 			icon(arrow, 13)
 		})
 		detail := tab.details[it.id]
@@ -70,9 +70,6 @@ func (tab *reportTab) disclosure(page int, it rankItem, data *ui.Memo[*statsRepo
 				}
 				return filteredReport(state.snapshot, f, it.live)
 			})
-			if it.live {
-				rememberSpeed(report, detail.pref)
-			}
 			ui.Dynamic(func() {
 				if r := report.Get(); r != nil {
 					detail.plot(r)
@@ -97,19 +94,19 @@ func detailButton(label string, selected bool, click func()) {
 func (detail *rowDetail) plot(r *statsReport) {
 	d, f := r.snapshot, r.filter
 	if r.rates != nil {
-		selected := chartSpeed(r.rates, detail.pref.Get())
+		selected := r.selected(detail.pref.Get())
 		ui.Row().Style(row, s.Height(26), s.NoShrink(true)).Children(func() {
-			for _, kind := range []speedKind{generation, consumption} {
-				if hasRates(r.rates, kind) {
+			for _, kind := range []liveChart{generation, cumulative} {
+				if r.available(kind) {
 					detailButton(kind.label(), kind == selected, func() { detail.pref.Set(kind) })
 				}
 			}
 			ui.Spacer()
-			if anySpeeds(r.rates) {
+			if selected == generation {
 				word("近 15 分钟", 12, s.Regular, muted)
 			}
 		})
-		speedTrend(r.rates, selected, r.totals, d, tracking(d, f.Tool))
+		liveTrend(r, selected, totalView, nil)
 		return
 	}
 	metric := detail.metric.Get()
@@ -119,7 +116,7 @@ func (detail *rowDetail) plot(r *statsReport) {
 			detailButton(label, metric == m, func() { detail.metric.Set(m) })
 		}
 		ui.Spacer()
-		word(dateRange(d.Time, f.Days), 12, s.Regular, muted)
+		word(dateRange(d.Now(), f.Days), 12, s.Regular, muted)
 	})
-	trend(r.totals, f.Days, d.Time, metric)
+	trend(r.totals, f.Days, d.Now(), metric)
 }

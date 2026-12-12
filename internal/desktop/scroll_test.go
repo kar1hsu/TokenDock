@@ -18,7 +18,7 @@ func longReport() *monitor.Snapshot {
 	for i := 1; i <= 14; i++ {
 		name := fmt.Sprintf("Item %02d", i)
 		project := usage.Project{ID: fmt.Sprintf("id%04d", i), Name: name}
-		d.Rows = append(d.Rows, usage.Bucket{Tool: usage.Codex, Day: now.Format(time.DateOnly), Model: name, Project: project, Counts: usage.Counts{Input: int64(15-i) * 1000, Output: 10}})
+		d.Rows = append(d.Rows, usage.Bucket{Tool: usage.Codex, Day: now.Format(time.DateOnly), Model: name, Project: project, Totals: usage.Totals{Counts: usage.Counts{Input: int64(15-i) * 1000, Output: 10}}})
 		d.Aliases = append(d.Aliases, index.Alias{Project: project})
 	}
 	return d

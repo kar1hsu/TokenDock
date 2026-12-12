@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,8 @@ func TestMenuTemplates(t *testing.T) {
 		draw.Draw(strip, image.Rect(x, 12, x+1, 44), image.NewUniform(color.NRGBA{255, 255, 255, 100}), image.Point{}, draw.Over)
 	}
 	for i, menu := range []menuSpeed{
-		{generated: "≈86", consumed: "381K"}, {consumed: "381K"}, {},
-		{generated: "≈86"}, {consumed: "91.1K", tokens: true}, {consumed: "≥999K", tokens: true}, {generated: "≈86", consumed: "91.1K", tokens: true}, {generated: "≈999.9", consumed: "99.9M"}, {generated: "<0.1", consumed: "1"}, {generated: "≈99.9M"},
+		{generated: "86", total: "381K"}, {total: "381K"}, {},
+		{generated: "86"}, {total: "91.1K"}, {total: "≥999K"}, {generated: "86", total: "91.1K"}, {generated: "999.9", total: "99.9M"}, {generated: "<0.1", total: "1"}, {generated: "99.9M"},
 	} {
 		img, err := png.Decode(bytes.NewReader(menu.template()))
 		if err != nil {
@@ -84,7 +85,7 @@ func TestMessageBeforeUsageAndLastReading(t *testing.T) {
 	builder.Add("session", clock, msg)
 	d.Activity = builder.Build()
 	menu, tip := scopedTrayText(d, usage.Focus{})
-	if menu != (menuSpeed{generated: "≈86"}) || !strings.Contains(tip, "≈86 tok/s") || strings.Contains(tip, "tok/min") {
+	if menu != (menuSpeed{generated: "86"}) || strings.Contains(tip, "≈") || !strings.Contains(tip, "86 tok/s（估算）") || strings.Contains(tip, "tok/min") {
 		t.Fatal(menu, tip)
 	}
 	v := newView()
@@ -94,12 +95,11 @@ func TestMessageBeforeUsageAndLastReading(t *testing.T) {
 		t.Fatal(tray.Texts())
 	}
 	snapshot(t, "tray-message", tray.Image())
-	if err := tray.Click("打开面板"); err != nil || v.page.Peek() != overview {
+	if err := tray.Click("打开面板"); err != nil || v.page.Peek() != trends {
 		t.Fatal(err)
 	}
-	v.navigate(trends)
 	main := ui.NewTester(v.main, 880, 610)
-	if !main.HasText("生成速度 · tok/s") || !main.HasText("86") {
+	if !main.HasText("生成速度 · tok/s") || !main.HasText("86") || slices.Contains(main.Texts(), "0") || main.HasText("$0.00") || !slices.Contains(main.Texts(), "缓存读取  —") {
 		t.Fatal(main.Texts())
 	}
 	if o := options(d); o.idByName["A"] != "a" || len(o.models) != 2 {
@@ -118,19 +118,19 @@ func TestMessageBeforeUsageAndLastReading(t *testing.T) {
 	clock.End = usageEntry.At
 	builder.Add("session", clock, usageEntry)
 	after.Activity = builder.Build()
-	after.Rows = []usage.Bucket{{Tool: usage.Codex, Model: msg.Model, Project: msg.Project, Counts: usageEntry.Counts, Day: now.Format(time.DateOnly), Hour: now.Hour()}}
+	after.Rows = []usage.Bucket{{Tool: usage.Codex, Model: msg.Model, Project: msg.Project, Totals: usageEntry.Record.Totals(), Day: now.Format(time.DateOnly), Hour: now.Hour()}}
 	source.LastEvent = usageEntry.At
 	after.Sources = map[usage.Tool]monitor.Source{usage.Codex: source}
 	v.apply(&after)
 	tray.Frame()
 	main.Frame()
 	menu, tip = scopedTrayText(&after, usage.Focus{})
-	if menu != (menuSpeed{generated: "≈86", consumed: "187K"}) || !strings.Contains(tip, "tok/s") || !tray.HasText("86") || !tray.HasText("381,000") || !main.HasText("17:21") || !main.HasText("生成速度 · tok/s") {
+	if menu != (menuSpeed{generated: "86", total: "381K"}) || !strings.Contains(tip, "tok/s") || !tray.HasText("86") || !tray.HasText("381,000") || !main.HasText("17:21") || !main.HasText("生成速度 · tok/s") {
 		t.Fatal(menu, tip, tray.Texts(), main.Texts())
 	}
 	snapshot(t, "tray-latest", tray.Image())
 	snapshot(t, "last-generation", main.Image())
-	if err := main.Click("查看分钟用量"); err != nil || !main.HasText("分钟用量 · tok") {
+	if err := main.Click("查看今日总量"); err != nil || !main.HasText("今日累计用量") {
 		t.Fatal(err, main.Texts())
 	}
 	expired := after

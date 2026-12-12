@@ -190,3 +190,43 @@ func BenchmarkWarmScan(b *testing.B) {
 	}
 	b.ReportMetric(float64(first.Microseconds())/1000, "initial-ms")
 }
+
+func TestCostUsesOnlyWinningResponsesBeforeHourlyAggregation(t *testing.T) {
+	s, home := setup(t)
+	ctx := t.Context()
+	check(t, s.Enable(ctx, usage.Codex, ""))
+	header := strings.Replace(ctxLine, "gpt-5", "gpt-6.2-sol", 1)
+	first := strings.Replace(record, `"input_tokens":100`, `"input_tokens":160000`, 1)
+	second := strings.Replace(first, "response-raw-id", "second", 1)
+	save(t, home, ".codex/sessions/rollout-test.jsonl", header+first+"\n"+second+"\n")
+	save(t, home, ".codex/archived_sessions/rollout-copy.jsonl", header+first+"\n")
+	scan(t, s, usage.Codex)
+	assert := func(count int) {
+		t.Helper()
+		snap, err := s.Reports(ctx, now)
+		check(t, err)
+		total := (usage.Filter{Days: usage.Today}).Report(snap.Rows, now)
+		want := usage.Estimate{Input: int64(count) * (160000 - 70) * 2000, Read: int64(count) * 70 * 100, Output: int64(count) * 20 * 10000, Priced: count}
+		if len(snap.Rows) != 1 || total.Cost != want || snap.Activity.Total.Cost != want || snap.Activity.Sessions[0].Answers[0].Cost != want {
+			t.Fatalf("hour=%+v activity=%+v", total.Cost, snap.Activity.Total.Cost)
+		}
+	}
+	assert(2)
+	check(t, s.Pause(ctx, usage.Codex))
+	snap, err := s.Reports(ctx, now)
+	check(t, err)
+	if snap.Activity.Total.Cost.Priced != 0 || snap.Rows[0].Cost.Priced != 2 {
+		t.Fatal("incorrect active vs retained estimate")
+	}
+	check(t, s.Enable(ctx, usage.Codex, ""))
+	assert(2)
+	save(t, home, ".codex/sessions/rollout-test.jsonl", header+first+"\n")
+	scan(t, s, usage.Codex)
+	assert(1)
+	check(t, s.Clear(ctx, usage.Codex))
+	snap, err = s.Reports(ctx, now)
+	check(t, err)
+	if len(snap.Rows) != 0 || snap.Activity.Total.Cost != (usage.Estimate{}) {
+		t.Fatal("cleared estimate retained")
+	}
+}

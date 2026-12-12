@@ -71,7 +71,7 @@ func TestCodexReviewThreadsJoinOriginalAnswers(t *testing.T) {
 	for i, n := range rounds {
 		got := a.Sessions[0].Answers[5-i]
 		want := int64(120 + n*30)
-		if got.Total() != want || got.BackgroundTokens != want-120 || got.Timed != 1 || got.DurationMS != 1000 || got.Model != "assistant" || got.MeasuredTokens != want {
+		if got.Total() != want || got.BackgroundTokens != want-120 || got.Timed != 1 || got.DurationMS != 1000 || got.Model != "assistant" {
 			t.Fatalf("question %d: %+v", i+1, got)
 		}
 	}
@@ -136,13 +136,13 @@ func TestCodexLinkReplayAndIsolation(t *testing.T) {
 	// record is necessary to move the second review to the right question.
 	appendText(t, child, `{"type":"turn_context","payload":{"turn_id":"r2","root_turn_id":"question"}}`+"\n")
 	linked := read()
-	if linked.Total.Unassigned != 0 || linked.Total.MeasuredTokens != 190 || linked.Total.BackgroundTokens != 70 || linked.Resolve(usage.Focus{}).Total() != 190 || next.Total.Unassigned != 1 || first.Total.Questions != 0 {
+	if linked.Total.Unassigned != 0 || linked.Total.Total() != 190 || linked.Total.BackgroundTokens != 70 || linked.Resolve(usage.Focus{}).Total() != 190 || next.Total.Unassigned != 1 || first.Total.Questions != 0 {
 		t.Fatal("could not apply a late link without mutating a prior snapshot", linked.Total)
 	}
 	// Conflicting metadata must never silently attach to the latest turn.
 	appendText(t, child, `{"type":"turn_context","payload":{"turn_id":"r2","root_turn_id":"conflicting"}}`+"\n")
 	conflict := read()
-	if conflict.Total.Unassigned != 1 || conflict.Total.MeasuredTokens != 150 || conflict.Total.Total() != 190 {
+	if conflict.Total.Unassigned != 1 || conflict.Sessions[0].Answers[0].Total() != 150 || conflict.Total.Total() != 190 {
 		t.Fatal("contradictory metadata assigned", conflict.Total)
 	}
 	// Same project and timestamps. An independent user fork has no parent,

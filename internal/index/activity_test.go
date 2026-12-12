@@ -32,7 +32,7 @@ func TestQuestionsAcrossTimeAndConcurrentSessions(t *testing.T) {
 		return data.Activity
 	}
 	partial := read(now).Resolve(usage.Focus{})
-	if _, ok := partial.Consumption(); ok || partial.Total() != 120 || partial.Answer == nil {
+	if partial.DurationMS != 0 || partial.Total() != 120 || partial.Answer == nil {
 		t.Fatal("incomplete task", partial)
 	}
 	late := `{"type":"response_item","payload":{"type":"function_call"}}` + "\n" +
@@ -48,7 +48,7 @@ func TestQuestionsAcrossTimeAndConcurrentSessions(t *testing.T) {
 	if v, ok := full.Generation(); !ok || v != 32 {
 		t.Fatal("tool time affected generation", v)
 	}
-	if v, ok := full.Consumption(); !ok || v != 170 {
+	if v := full.DurationMS; v != 120000 {
 		t.Fatal("expected 340 tokens over 2 minutes", v)
 	}
 	// The next question is in the same second as a different session
@@ -64,7 +64,7 @@ func TestQuestionsAcrossTimeAndConcurrentSessions(t *testing.T) {
 		t.Fatal("sessions collided", current)
 	}
 	conversation := a.Resolve(usage.Focus{Scope: usage.Conversation, Session: full.Session.ID})
-	if conversation.Questions != 2 || conversation.Total() != 693 || conversation.Responses != 3 || conversation.Measured != 1 {
+	if conversation.Questions != 2 || conversation.Total() != 693 || conversation.Responses != 3 || conversation.DurationMS != 120000 {
 		t.Fatal(conversation)
 	}
 	chosen := a.Resolve(usage.Focus{Session: full.Session.ID, Turn: full.Answer.ID})
@@ -135,13 +135,13 @@ func TestClaudeSubmissionsAndGravityInputs(t *testing.T) {
 	if gravity.Tool != usage.Gravity || gravity.Answers[0].Total() != 80 || gravity.Answers[1].Total() != 160 || gravity.Total() != 320 {
 		t.Fatal(gravity)
 	}
-	if _, ok := gravity.Consumption(); ok {
+	if gravity.DurationMS != 0 {
 		t.Fatal("invented duration")
 	}
 	if claude.Tool != usage.Claude || len(claude.Answers) != 2 || claude.Answers[1].Total() != 20 || claude.Answers[0].Total() != 10 {
 		t.Fatal(claude)
 	}
-	if speed, ok := claude.Answers[1].Consumption(); !ok || speed != 300 {
+	if claude.Answers[1].DurationMS != 4000 {
 		t.Fatal("repeated prompt, missing or shifted start time", claude)
 	}
 	if _, ok := a.Total.Generation(); ok {
