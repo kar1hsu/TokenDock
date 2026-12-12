@@ -1,0 +1,221 @@
+package desktop
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/kar1hsu/TokenDock/internal/index"
+	"github.com/kar1hsu/TokenDock/internal/monitor"
+	"github.com/kar1hsu/TokenDock/internal/usage"
+)
+
+func snapshot(t *testing.T, name string, img image.Image) {
+	t.Helper()
+	dir := os.Getenv("TOKENDOCK_SNAPSHOTS")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err = png.Encode(file, img); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrand(t *testing.T) {
+	for _, template := range []bool{true, false} {
+		img, err := png.Decode(bytes.NewReader(trayImage(template)))
+		if err != nil || img.Bounds() != image.Rect(0, 0, 48, 48) {
+			t.Fatalf("invalid tray image, template %v: %v", template, err)
+		}
+		if _, _, _, a := img.At(24, 24).RGBA(); a == 0 {
+			t.Fatalf("missing icon, template %v", template)
+		}
+		if template {
+			snapshot(t, "template", img)
+		} else {
+			snapshot(t, "badge", img)
+		}
+	}
+	if os.Getenv("TOKENDOCK_SNAPSHOTS") != "" {
+		snapshot(t, "icon", ui.Render(func() { brand(256) }, 256, 256, 4))
+	}
+}
+
+func TestTray(t *testing.T) {
+	v := newView()
+	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	v.apply(&monitor.Snapshot{Time: now})
+	v.sample()
+	tt := ui.NewTester(v.panel, 352, 396)
+	if !tt.HasText("暂无可核算记录") {
+		t.Fatalf("preview leaked to tray: %v", tt.Texts())
+	}
+	if title, _ := trayText(v.live.Peek()); title != "" {
+		t.Fatal(title)
+	}
+	snapshot(t, "tray-empty", tt.Image())
+	d := demo(now)
+	v.apply(d)
+	tt.Frame()
+	if !tt.HasText(number(today(d).Total())) {
+		t.Fatal(tt.Texts())
+	}
+	snapshot(t, "tray", tt.Image())
+	if title, _ := trayText(d); title != short(today(d).Total()) {
+		t.Fatal(title)
+	}
+	d.Sources[usage.Gravity] = monitor.Source{Status: index.Status{Authorized: true, Enabled: true}, Progress: index.Progress{Missing: true}}
+	if title, _ := trayText(d); title != short(today(d).Total())+"*" {
+		t.Fatal(title)
+	}
+	if err := tt.Click("数据来源"); err != nil || v.page.Peek() != sources || v.preview.Peek() != nil {
+		t.Fatalf("sources button: %v", err)
+	}
+	if err := tt.Click("打开面板"); err != nil || v.page.Peek() != overview {
+		t.Fatalf("dashboard button: %v", err)
+	}
+}
+
+func TestPreviewAndOptIn(t *testing.T) {
+	v := newView()
+	var cmds []monitor.Command
+	v.send = func(c monitor.Command) bool { cmds = append(cmds, c); return true }
+	v.apply(&monitor.Snapshot{Time: time.Now()})
+	tt := ui.NewTester(v.main, 1072, 732)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %s: %v %v", label, err, tt.Texts())
+		}
+	}
+	if !tt.HasText("查看示例") {
+		t.Fatal(tt.Texts())
+	}
+	snapshot(t, "sources", tt.Image())
+	click("查看示例")
+	if !tt.HasText("Token 总量") || !tt.HasText("退出示例") {
+		t.Fatal(tt.Texts())
+	}
+	click("模型分析")
+	if !tt.HasText("gemini-3-pro") {
+		t.Fatal(tt.Texts())
+	}
+	click("项目统计")
+	if !tt.HasText("Orbit API") {
+		t.Fatal(tt.Texts())
+	}
+	click("用量总览")
+	click("近 30 天")
+	if v.period.Peek() != 2 {
+		t.Fatal("range did not change")
+	}
+	click("查看 Claude Code")
+	if v.tool.Peek() != "Claude Code" {
+		t.Fatal("tool filter failed")
+	}
+	click("重置")
+	if v.tool.Peek() != "全部工具" {
+		t.Fatal("reset failed")
+	}
+	click("退出示例")
+	if v.preview.Peek() != nil || len(cmds) > 0 {
+		t.Fatal("preview submitted a command")
+	}
+	click("开启 Codex")
+	if len(cmds) != 1 || cmds[0].Tool != usage.Codex || cmds[0].Action != monitor.Enable {
+		t.Fatal(cmds)
+	}
+}
+
+func TestDashboardSizes(t *testing.T) {
+	stamp := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	for _, tc := range []struct {
+		name             string
+		page, days, w, h int
+		dark             bool
+	}{
+		{"overview", overview, 1, 1072, 732, false},
+		{"compact", overview, 2, 888, 630, true},
+		{"projects", projects, 0, 1072, 732, false},
+		{"models", models, 0, 940, 660, false},
+		{"enabled", sources, 1, 888, 630, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newView()
+			v.apply(demo(stamp))
+			v.page.Set(tc.page)
+			v.period.Set(tc.days)
+			tt := ui.NewTesterWith(v.main, float32(tc.w), float32(tc.h), ui.TesterOptions{Dark: tc.dark})
+			if !tt.HasText("TokenDock") {
+				t.Fatal("missing app name")
+			}
+			if u := tt.Untracked(); len(u) > 0 {
+				t.Errorf("untracked %v", u)
+			}
+			snapshot(t, tc.name, tt.Image())
+		})
+	}
+}
+
+func TestSourceControlsAndProjectAlias(t *testing.T) {
+	v := newView()
+	var cmds []monitor.Command
+	v.send = func(c monitor.Command) bool { cmds = append(cmds, c); return true }
+	d := demo(time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local))
+	d.Aliases = []index.Alias{{Project: usage.Project{ID: "c34dddc1", Name: "Orbit API"}}}
+	v.apply(d)
+	tt := ui.NewTester(v.main, 1072, 732)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %s: %v %v", label, err, tt.Texts())
+		}
+	}
+	click("项目统计")
+	click("项目别名")
+	click("编辑 Orbit API")
+	click("编辑别名")
+	tt.Type("同一工作区")
+	click("保存")
+	if len(cmds) != 1 || cmds[0].Action != monitor.Alias || cmds[0].Title != "同一工作区" || cmds[0].ProjectID != "c34dddc1" {
+		t.Fatal(cmds)
+	}
+	click("完成")
+	click("筛选 Orbit API")
+	if v.page.Peek() != overview || v.project.Peek() != "Orbit API" {
+		t.Fatal("filter did not open dashboard")
+	}
+	click("数据来源")
+	click("暂停 Codex")
+	click("清除 Antigravity")
+	click("取消")
+	if len(cmds) != 2 || cmds[1].Action != monitor.Pause {
+		t.Fatal(cmds)
+	}
+	click("清除 Antigravity")
+	click("确认清除")
+	if len(cmds) != 3 || cmds[2].Action != monitor.Clear || cmds[2].Tool != usage.Gravity {
+		t.Fatal(cmds)
+	}
+}
+
+func TestMissingBreakdown(t *testing.T) {
+	if cacheRate(usage.Counts{Input: 100, Read: 1, Missing: usage.NoRead}) != "—" ||
+		cacheRate(usage.Counts{Input: 100}) != "0%" || breakdown(0, true, short) != "—" ||
+		breakdown(120, true, short) != "≥120" {
+		t.Fatal("missing detail confused with zero")
+	}
+}
