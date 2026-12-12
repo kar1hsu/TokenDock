@@ -85,6 +85,9 @@ func (a *Activity) Resolve(f Focus) Selection {
 				break
 			}
 		}
+		if s.ID != f.Session {
+			return a.Resolve(Focus{Scope: f.Scope})
+		}
 	} else if f.Scope == Latest {
 		// An ungrouped record cannot replace a reliably identified answer.
 		for i := range a.Sessions {
@@ -160,6 +163,12 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 	}
 }
 
+// Forget drops an answer before replaying its corrected, deduplicated
+// records. Previously published Activity values never share the builder.
+func (b *ActivityBuilder) Forget(tool Tool, session, turn string) {
+	delete(b.turns, answerKey{tool, session, turn})
+}
+
 func (m *Metrics) note(first, last int64, model string, project Project) {
 	if first > 0 && (m.First == 0 || first < m.First) {
 		m.First = first
@@ -220,7 +229,7 @@ func (b *ActivityBuilder) Build() *Activity {
 			if duration == 0 && entry.start > 0 && entry.finish > entry.start {
 				duration = entry.finish - entry.start
 			}
-			if duration >= 100 && m.Responses > 0 {
+			if duration >= 100 && m.Responses > 0 && !m.Partial {
 				m.DurationMS = duration
 				m.MeasuredTokens = m.Total()
 				m.Measured = 1

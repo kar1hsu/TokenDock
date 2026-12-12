@@ -1,7 +1,11 @@
 package index
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kar1hsu/TokenDock/internal/usage"
@@ -12,12 +16,12 @@ import (
 const samples = `WITH eligible AS (
     SELECT e.*,ROW_NUMBER() OVER (PARTITION BY tool,event_id
        ORDER BY rank DESC, at DESC, output DESC, file_id) AS winner
-    FROM events e WHERE legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
-       WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id)
+    FROM events e WHERE /* changed usage */ (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
+       WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id))
 ), messages AS (
     SELECT m.*,ROW_NUMBER() OVER (PARTITION BY tool,message_id ORDER BY at DESC,
         (project_id<>'') DESC,(model<>'') DESC,file_id) AS winner
-    FROM message_times m
+    FROM message_times m /* changed messages */
 )
 SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
        e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0,
@@ -58,26 +62,69 @@ type Reports struct {
 	Rows     []usage.Bucket
 }
 
-// Reports streams a single consistent result. Session totals include all
-// available answers. Only the separate trend views have time boundaries.
-func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
-	rows, err := s.db.QueryContext(ctx, samples)
+var changedSamples = strings.NewReplacer(
+	"/* changed usage */", "e.turn_id IN report_changes AND",
+	"/* changed messages */", "WHERE m.turn_id IN report_changes",
+).Replace(samples)
+
+type bucketKey struct {
+	tool       usage.Tool
+	project    usage.Project
+	model, day string
+	hour       int
+}
+
+type turnSummary struct {
+	tool    usage.Tool
+	session string
+	hours   []usage.Bucket
+}
+
+type timedSample struct {
+	turn   string
+	sample usage.Sample
+}
+
+type reportCache struct {
+	day      time.Time
+	activity usage.ActivityBuilder
+	turns    map[string]*turnSummary
+	recent   []timedSample
+	last     time.Time
+}
+
+// Only aggregates and short-lived trend samples are kept in memory. Group
+// by the opaque turn key, which already includes the tool and session.
+func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, changed map[string]bool) error {
+	query := samples
+	if changed == nil {
+		c.turns = make(map[string]*turnSummary)
+	} else {
+		query = changedSamples
+		for turn := range changed {
+			if prior := c.turns[turn]; prior != nil {
+				c.activity.Forget(prior.tool, prior.session, turn)
+				delete(c.turns, turn)
+			}
+		}
+	}
+	recent := usage.TrendStart(now).UnixMilli()
+	c.recent = slices.DeleteFunc(c.recent, func(r timedSample) bool { return r.sample.At < recent || changed[r.turn] })
+	c.last = now
+	if changed != nil && len(changed) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		return Reports{}, err
+		return err
 	}
 	defer rows.Close()
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	from, to := midnight.AddDate(0, 0, -29).UnixMilli(), midnight.AddDate(0, 0, 1).UnixMilli()
-	recent := usage.TrendStart(now).UnixMilli()
-	type key struct {
-		tool       usage.Tool
-		project    usage.Project
-		model, day string
-		hour       int
+	from, to := c.day.AddDate(0, 0, -29).UnixMilli(), c.day.AddDate(0, 0, 1).UnixMilli()
+	type entry struct {
+		turn string
+		key  bucketKey
 	}
-	indices := make(map[key]int)
-	var out Reports
-	var activity usage.ActivityBuilder
+	positions := make(map[entry]int)
 	for rows.Next() {
 		var v usage.Sample
 		var alias, session string
@@ -86,36 +133,152 @@ func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
 		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &alias,
 			&v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS, &v.MessageTokens,
 			&enabled, &session, &clock.Turn, &clock.Start, &clock.End, &clock.Duration); err != nil {
-			return Reports{}, err
+			return err
 		}
 		v.Project = namedProject(v.Project, alias)
 		if v.Model == "" {
 			v.Model = "未知模型"
 		}
+		group := c.turns[clock.Turn]
+		if group == nil {
+			group = &turnSummary{tool: v.Tool, session: session}
+			c.turns[clock.Turn] = group
+		}
 		if enabled {
-			activity.Add(session, clock, v)
-			if v.At >= recent && v.At <= now.UnixMilli() {
-				out.Recent = append(out.Recent, v)
+			c.activity.Add(session, clock, v)
+			if v.At >= recent && v.At < to {
+				c.recent = append(c.recent, timedSample{clock.Turn, v})
 			}
 		}
 		if v.MessageTokens > 0 || v.At < from || v.At >= to {
 			continue
 		}
 		t := time.UnixMilli(v.At).In(now.Location())
-		k := key{v.Tool, v.Project, v.Model, t.Format(time.DateOnly), t.Hour()}
-		if i, ok := indices[k]; ok {
-			b := &out.Rows[i]
-			b.Counts = b.Counts.Plus(v.Counts)
-			b.Partial = b.Partial || v.Partial
-		} else {
-			indices[k] = len(out.Rows)
-			out.Rows = append(out.Rows, usage.Bucket{Tool: v.Tool, Project: v.Project, Model: v.Model, Day: k.day, Hour: k.hour, Counts: v.Counts, Partial: v.Partial})
-		}
+		key := bucketKey{v.Tool, v.Project, v.Model, t.Format(time.DateOnly), t.Hour()}
+		k := entry{clock.Turn, key}
+		group.hours = addBucket(group.hours, positions, k, usage.Bucket{Tool: v.Tool, Project: v.Project, Model: v.Model, Day: key.day, Hour: key.hour, Counts: v.Counts, Partial: v.Partial})
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	if changed != nil {
+		slices.SortStableFunc(c.recent, func(x, y timedSample) int { return cmp.Compare(x.sample.At, y.sample.At) })
+	}
+	return nil
+}
+
+func addBucket[K comparable](rows []usage.Bucket, indices map[K]int, k K, v usage.Bucket) []usage.Bucket {
+	if i, ok := indices[k]; ok {
+		b := &rows[i]
+		b.Counts = b.Counts.Plus(v.Counts)
+		b.Partial = b.Partial || v.Partial
+		return rows
+	}
+	indices[k] = len(rows)
+	return append(rows, v)
+}
+
+// Freeze a new view without changing anything the UI may still be reading.
+func (c *reportCache) snapshot() Reports {
+	out := Reports{Activity: c.activity.Build()}
+	indices := make(map[bucketKey]int)
+	for _, r := range c.recent {
+		if r.sample.At <= c.last.UnixMilli() {
+			out.Recent = append(out.Recent, r.sample)
+		}
+	}
+	for _, group := range c.turns {
+		for _, b := range group.hours {
+			k := bucketKey{b.Tool, b.Project, b.Model, b.Day, b.Hour}
+			out.Rows = addBucket(out.Rows, indices, k, b)
+		}
+	}
+	slices.SortFunc(out.Rows, func(a, b usage.Bucket) int {
+		return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.Hour, b.Hour), cmp.Compare(a.Tool, b.Tool),
+			cmp.Compare(a.Model, b.Model), cmp.Compare(a.Project.ID, b.Project.ID), cmp.Compare(a.Project.Name, b.Project.Name))
+	})
+	return out
+}
+
+func changes(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM report_changes")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id == "*" || len(ids) >= 512 {
+			return nil, nil
+		}
+		ids[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		var cross bool
+		if err := tx.QueryRowContext(ctx, competingCopies).Scan(&cross); err != nil {
+			return nil, err
+		}
+		if cross {
+			return nil, nil
+		}
+	}
+	return ids, nil
+}
+
+// Reports streams one consistent set of winners. Appending logs replays
+// the affected questions only. Reconfiguration, day or timezone changes
+// and interrupted transactions get a fresh view.
+func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return Reports{}, err
 	}
-	out.Activity = activity.Build()
+	defer tx.Rollback()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	c := s.reports
+	s.reports = nil
+	// database/sql may reopen the connection after an interrupted read.
+	// In that case all TEMP objects disappeared and a full pass is required.
+	var tracking bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='report_changes')").Scan(&tracking); err != nil {
+		return Reports{}, err
+	}
+	if !tracking {
+		if _, err = tx.ExecContext(ctx, reportTracking); err != nil {
+			return Reports{}, err
+		}
+		c = nil
+	}
+	var changed map[string]bool
+	if c != nil && c.day == day && !now.Before(c.last) {
+		changed, err = changes(ctx, tx)
+		if err != nil {
+			return Reports{}, err
+		}
+	}
+	if changed == nil {
+		c = &reportCache{day: day}
+	}
+	if err := c.read(ctx, tx, now, changed); err != nil {
+		return Reports{}, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM report_changes"); err != nil {
+		return Reports{}, err
+	}
+	out := c.snapshot()
+	if err = tx.Commit(); err != nil {
+		return Reports{}, err
+	}
+	s.reports = c
 	return out, nil
 }
 

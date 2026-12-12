@@ -347,6 +347,9 @@ func (p *Parser) gravity(line []byte) (*Event, error) {
 	if json.Unmarshal(line, &l) != nil {
 		return nil, ErrIncomplete
 	}
+	if l.At == "" {
+		l.At = l.Timestamp
+	}
 	if l.Type == "USER_INPUT" {
 		p.Cursor.Turn = ""
 		if l.Step != nil && *l.Step >= 0 && p.Cursor.Session != "" {
@@ -368,9 +371,6 @@ func (p *Parser) gravity(line []byte) (*Event, error) {
 	// read independently; the source remains unavailable if neither does.
 	if l.Input == nil && l.Output == nil {
 		return nil, nil
-	}
-	if l.At == "" {
-		l.At = l.Timestamp
 	}
 	at := timestamp(l.At)
 	count, ok := l.tokens.counts(Gravity)

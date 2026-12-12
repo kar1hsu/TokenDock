@@ -46,7 +46,7 @@ type Snapshot struct {
 	Error    string
 }
 
-// Now advances the rolling window even when the last scan saw no writes.
+// Now advances calendar minutes even when the last scan saw no writes.
 func (s *Snapshot) Now() time.Time {
 	if s.RateTime.After(s.Time) {
 		return s.RateTime

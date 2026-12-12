@@ -10,16 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"github.com/kar1hsu/TokenDock/internal/usage"
 	_ "modernc.org/sqlite"
 )
 
 const schema = `
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 3000;
 PRAGMA journal_mode = WAL;
-PRAGMA secure_delete = ON;
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sources(
  tool TEXT PRIMARY KEY, enabled INTEGER NOT NULL, folder TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT 0
@@ -39,6 +37,8 @@ CREATE TABLE IF NOT EXISTS events(
  PRIMARY KEY(tool,file_id,event_id),
  FOREIGN KEY (tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS events_by_turn ON events(turn_id);
+CREATE INDEX IF NOT EXISTS events_by_key ON events(tool,event_id);
 CREATE INDEX IF NOT EXISTS events_date ON events(at);
 CREATE INDEX IF NOT EXISTS events_tool_date ON events(tool,at);
 CREATE INDEX IF NOT EXISTS modern_turns ON events(turn_id) WHERE tool='codex' AND legacy=0;
@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS message_times(
  PRIMARY KEY(tool,file_id,message_id),
  FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS messages_by_key ON message_times(tool,message_id);
 CREATE INDEX IF NOT EXISTS message_times_date ON message_times(at);
 CREATE INDEX IF NOT EXISTS message_times_turn ON message_times(turn_id);
 CREATE TABLE IF NOT EXISTS generation_times(
@@ -73,6 +74,8 @@ CREATE TABLE IF NOT EXISTS aliases(id TEXT PRIMARY KEY, title TEXT NOT NULL);
 type Store struct {
 	db         *sql.DB
 	home, salt string
+	reportMu   sync.Mutex
+	reports    *reportCache // only the single indexing worker refreshes this view
 }
 
 type Status struct {
@@ -96,7 +99,10 @@ func Open(dir, home string) (*Store, error) {
 		path = "/" + path
 	}
 	// URI escaping keeps spaces, # and ? in a user's path intact.
-	uri := url.URL{Scheme: "file", Path: path}
+	// Apply connection-local constraints on every reopen, including after
+	// cancellation. Revocation relies on cascading deletes.
+	opts := url.Values{"_pragma": {"foreign_keys(1)", "busy_timeout(3000)", "secure_delete(1)"}}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: opts.Encode()}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, err
@@ -111,7 +117,7 @@ func Open(dir, home string) (*Store, error) {
 }
 
 func (s *Store) init() error {
-	if _, err := s.db.Exec(schema); err != nil {
+	if _, err := s.db.Exec(schema + reportTracking); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec("INSERT OR IGNORE INTO meta VALUES('salt',?)", rand.Text()); err != nil {
@@ -178,6 +184,9 @@ func (s *Store) Clear(ctx context.Context, t usage.Tool) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.reportMu.Lock()
+	s.reports = nil
+	s.reportMu.Unlock()
 	_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	return err
 }

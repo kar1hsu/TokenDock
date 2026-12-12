@@ -20,7 +20,7 @@ func TestIndependentMessageIndex(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
 	check(t, s.Enable(ctx, usage.Codex, ""))
-	now := time.Now().UTC().Add(-time.Second)
+	now := time.Now().UTC().Truncate(time.Minute).Add(-30 * time.Second)
 	total := func() int64 {
 		buckets, err := s.Buckets(ctx, now)
 		check(t, err)
