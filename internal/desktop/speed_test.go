@@ -223,7 +223,7 @@ func TestTrendKeepsMetricAndExplainsGaps(t *testing.T) {
 		t.Fatal("new sample replaced the selected chart")
 	}
 	tap(t, main, "查看生成速度")
-	if !main.HasText("灰色短线表示缺少计时 · 本分钟累计中") {
+	if !main.HasText("空心点未计时 · 连线仅示意") {
 		t.Fatal("missing gap legend")
 	}
 	r := usage.Filter{}.Rates(next.Recent, next.RateTime)
@@ -265,7 +265,7 @@ func TestIdleGenerationLineReachesCurrentMinute(t *testing.T) {
 	v.navigate(trends)
 	main := ui.NewTester(v.main, 1040, 712)
 	box, ok := main.Find("生成速度趋势")
-	if !ok || !main.HasText("上次 19:02") || main.HasText("灰色短线表示缺少计时 · 本分钟累计中") {
+	if !ok || !main.HasText("上次 19:02") || main.HasText("空心点未计时 · 连线仅示意") {
 		t.Fatal(main.Texts())
 	}
 	img := main.Image()
@@ -305,5 +305,75 @@ func TestGenerationBaselineIsDisplayOnly(t *testing.T) {
 		if _, measured := tc.rate.Generation(); measured || generation.text(tc.rate, tc.monitored) != "—" {
 			t.Fatal("chart baseline used as a speed sample", tc.name)
 		}
+	}
+}
+
+func TestGenerationTrendBridgesUntimedMinutes(t *testing.T) {
+	now := time.Date(2026, 12, 12, 19, 46, 15, 0, time.Local)
+	d := demo(now)
+	d.Recent = nil
+	// Negative values stand for usage with no clock. Zero means idle.
+	for i, speed := range []int64{-1, 42, 69, 51, 49, 70, 0, 0, 0, 68, 41, 60, -1, 41, 0} {
+		if speed == 0 {
+			continue
+		}
+		record := usage.Sample{Record: usage.Record{Tool: usage.Codex, At: usage.TrendStart(now).Add(time.Duration(i) * time.Minute).UnixMilli(), Counts: usage.Counts{Input: 100, Output: 1}}}
+		if speed > 0 {
+			record.Output += speed
+			record.GenerationMS = 1000
+		}
+		d.Recent = append(d.Recent, record)
+	}
+	v := newView()
+	v.apply(d)
+	v.navigate(trends)
+	screen := ui.NewTester(v.main, 1040, 712)
+	box, ok := screen.Find("生成速度趋势")
+	if !ok || !screen.HasText("上次 19:45") {
+		t.Fatal("expected the last timed reply")
+	}
+	img := screen.Image()
+	snapshot(t, "connected", img)
+	// There must be a stroke on both sides of the missing sample at 19:44
+	// and between the left edge and the first timed reply.
+	for _, xIndex := range []float32{.5, 11.5, 12.5, 13.5} {
+		x := int(box.X + 46 + (box.W-66)*xIndex/14)
+		found := false
+		for y := int(box.Y); y <= int(box.Y+box.H-27); y++ {
+			red, green, _, _ := img.At(x, y).RGBA()
+			if red > green+0x4000 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("generation line breaks at %.1f", xIndex)
+		}
+	}
+	r := usage.Filter{}.Rates(d.Recent, now)
+	missed := r.Points[12]
+	if _, ok := missed.Generation(); ok || generation.text(missed, true) != "—" || missed.Total() != 101 || idleMinute(missed, true) {
+		t.Fatal("a visual bridge became a measurement")
+	}
+	screen.SetScale(2)
+	snapshot(t, "connected@2x", screen.Image())
+	screen.SetScale(1)
+	screen.MoveTo(ui.Point{X: box.X + 46 + (box.W-66)*12/14, Y: box.Y + box.H*.4})
+	snapshot(t, "connected-tip", screen.Image())
+}
+
+func TestConnectGapsOnlyMovesUntimedCoordinates(t *testing.T) {
+	points := []ui.Point{{X: 0}, {X: 1}, {X: 2, Y: 20}, {X: 3}, {X: 4}, {X: 5, Y: 50}, {X: 6}, {X: 7}}
+	known := []bool{false, false, true, false, false, true, false, false}
+	connectGaps(points, known)
+	for i, y := range []float32{20, 20, 20, 30, 40, 50, 50, 50} {
+		if points[i].X != float32(i) || points[i].Y != y || known[i] != (i == 2 || i == 5) {
+			t.Fatal("incorrect bridge", points, known)
+		}
+	}
+	allMissing := []ui.Point{{Y: 5}, {Y: 9}}
+	connectGaps(allMissing, []bool{false, false})
+	if allMissing[0].Y != 5 || allMissing[1].Y != 9 {
+		t.Fatal("fabricated observation")
 	}
 }

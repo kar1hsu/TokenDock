@@ -152,7 +152,35 @@ func axisValue(x float64) string {
 	return short(int64(math.Round(x)))
 }
 
-func plot(name string, values []float64, known []bool, labels []string, col s.Color, bars, gapMarkers bool, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
+// Connect visual gaps only. Keep the original availability mask for hit
+// testing. A leading or trailing gap has only one adjacent observation.
+func connectGaps(points []ui.Point, known []bool) {
+	for i := 0; i < len(points); {
+		if known[i] {
+			i++
+			continue
+		}
+		start := i
+		for i < len(points) && !known[i] {
+			i++
+		}
+		for j := start; j < i; j++ {
+			switch {
+			case start == 0 && i == len(points):
+				return
+			case start == 0:
+				points[j].Y = points[i].Y
+			case i == len(points):
+				points[j].Y = points[start-1].Y
+			default:
+				y := points[start-1].Y
+				points[j].Y = y + (points[i].Y-y)*float32(j-start+1)/float32(i-start+1)
+			}
+		}
+	}
+}
+
+func plot(name string, values []float64, known []bool, labels []string, col s.Color, bars, connect bool, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
 	n := len(values)
 	var largest float64
 	for _, value := range values {
@@ -251,13 +279,21 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 				}
 				p.FillGradient(box, ui.LinearGradient{From: c, To: c.Alpha(.67), Angle: 180}, min(bw/3, box.H/2))
 			}
+		} else if connect && last >= 0 {
+			// The live generation plot is continuous, but only observations
+			// have a solid marker. Hover values always come from rates.
+			connectGaps(points, known)
+			wash(p, points, base, 2.6, col)
+			for i, pt := range points {
+				if !known[i] {
+					mark(p, pt.X, pt.Y, 4, col)
+					mark(p, pt.X, pt.Y, 2.4, paper)
+				}
+			}
 		} else {
-			// A gap is not an observation of zero. Only fill contiguous runs.
+			// Calendar charts keep missing dates separate.
 			for i := 0; i < n; {
 				if !known[i] {
-					if gapMarkers {
-						p.Fill(ui.Rect{X: points[i].X - 5, Y: base - 7, W: 10, H: 2}, axis.Alpha(.65), 1)
-					}
 					i++
 					continue
 				}

@@ -304,7 +304,7 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 		if kind == generation && available {
 			for _, p := range r.Points {
 				if _, known := kind.value(p, monitored); !known {
-					detail = "灰色短线表示缺少计时 · 本分钟累计中"
+					detail = "空心点未计时 · 连线仅示意"
 					break
 				}
 			}
