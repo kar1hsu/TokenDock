@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -79,11 +80,33 @@ func TestNativeSmoke(t *testing.T) {
 		s := d.v.live.Peek()
 		return d.win.IsVisible() && d.tray != nil && s != nil && !s.HasSources() && d.v.page.Peek() == sources
 	})
+
+	// Compare actual AppKit bounds including the system's padding.
+	var idle, previous, single, both int
+	if runtime.GOOS == "darwin" {
+		waitFor("macOS glyph", func() bool {
+			idle = d.tray.Bounds().Width
+			return idle > 0
+		})
+		mygo.RunOnMain(func() { d.tray.SetTitle("381K tok/min") })
+		waitFor("previous single-line layout", func() bool {
+			previous = d.tray.Bounds().Width
+			return previous > idle
+		})
+		mygo.RunOnMain(func() { d.tray.SetTitle("") })
+		waitFor("reset for compact readouts", func() bool { return d.tray.Bounds().Width == idle })
+	}
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
 	waitFor("synthetic Antigravity consumption", func() bool {
 		title, _ := trayText(d.v.live.Peek())
-		return title == "108 tok/min"
+		return title == (menuSpeed{consumed: "108"})
 	})
+	if runtime.GOOS == "darwin" {
+		waitFor("single speed takes less space", func() bool {
+			single = d.tray.Bounds().Width
+			return single > idle && single < previous
+		})
+	}
 	mygo.RunOnMain(func() { d.win.Close() })
 	waitFor("closing hides window without exiting", func() bool { return !d.win.IsVisible() && !d.win.IsDestroyed() })
 	mygo.RunOnMain(d.toggle)
@@ -93,7 +116,7 @@ func TestNativeSmoke(t *testing.T) {
 	}
 	waitFor("OS file notification updates the tray in the background", func() bool {
 		title, _ := trayText(d.v.live.Peek())
-		return title == "216 tok/min"
+		return title == (menuSpeed{consumed: "216"})
 	})
 	codex := filepath.Join(home, ".codex", "sessions")
 	if err := os.MkdirAll(codex, 0700); err != nil {
@@ -101,28 +124,44 @@ func TestNativeSmoke(t *testing.T) {
 	}
 	now := time.Now().UTC().Add(-time.Second)
 	data := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}
-{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
-{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","duration_ms":2500,"time_to_first_token_ms":500}}
-`, now.Add(-2500*time.Millisecond).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
-	if err := os.WriteFile(filepath.Join(codex, "rollout-example.jsonl"), []byte(data), 0600); err != nil {
+{"type":"response_item","payload":{"type":"function_call"}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"item_completed","turn_id":"one","item":{"type":"AgentMessage","id":"msg"},"started_at_ms":%d,"completed_at_ms":%d,"content_token_count":80}}
+`, now.Add(-2500*time.Millisecond).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), now.UnixMilli()-2000, now.UnixMilli())
+	path := filepath.Join(codex, "rollout-example.jsonl")
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Codex})
-	waitFor("timed Codex response takes priority over total consumption", func() bool {
+	waitFor("message clock appears before usage or task completion", func() bool {
+		menu, _ := trayText(d.v.live.Peek())
+		return menu == (menuSpeed{generated: "≈40", consumed: "216"}) && today(d.v.live.Peek()).Total() == 216
+	})
+	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
+`, now.Format(time.RFC3339Nano))
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("late usage updates only consumption", func() bool {
 		title, _ := trayText(d.v.live.Peek())
-		return title == "≈40 tok/s"
+		return title == (menuSpeed{generated: "≈40", consumed: "1.3K"}) && today(d.v.live.Peek()).Total() == 1297
 	})
 	if d.v.toggleSpeed != nil {
+		waitFor("both speeds take less space", func() bool {
+			both = d.tray.Bounds().Width
+			return both > single && both < previous
+		})
+		t.Logf("AppKit menu width (pt): previous %d, dual %d, single %d, idle %d", previous, both, single, idle)
 		mygo.RunOnMain(d.v.toggleSpeed)
-		waitFor("icon only preference saved", func() bool { return d.v.hideSpeed.Peek() && readIconOnly(d.prefFile) })
+		waitFor("icon only preference saved", func() bool { return d.v.hideSpeed.Peek() && readIconOnly(d.prefFile) && d.tray.Bounds().Width == idle })
 		mygo.RunOnMain(d.v.toggleSpeed)
+		waitFor("both speeds restored", func() bool { return d.tray.Bounds().Width == both })
 	}
 	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Codex})
 	waitFor("removing timed source restores consumption speed", func() bool {
 		title, _ := trayText(d.v.live.Peek())
-		return title == "216 tok/min"
+		return title == (menuSpeed{consumed: "216"})
 	})
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Gravity})
 	waitFor("revocation clears derived data", func() bool { return !d.v.live.Peek().HasSources() && len(d.v.live.Peek().Rows) == 0 })

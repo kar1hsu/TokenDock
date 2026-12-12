@@ -37,10 +37,14 @@ func snapshot(t *testing.T, name string, img image.Image) {
 func TestBrand(t *testing.T) {
 	for _, template := range []bool{true, false} {
 		img, err := png.Decode(bytes.NewReader(trayImage(template)))
-		if err != nil || img.Bounds() != image.Rect(0, 0, 48, 48) {
+		side := 48
+		if template {
+			side = 36
+		}
+		if err != nil || img.Bounds() != image.Rect(0, 0, side, side) {
 			t.Fatalf("invalid tray image, template %v: %v", template, err)
 		}
-		if _, _, _, a := img.At(33, 25).RGBA(); a == 0 {
+		if _, _, _, a := img.At(side*69/100, side*52/100).RGBA(); a == 0 {
 			t.Fatalf("missing icon, template %v", template)
 		}
 		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
@@ -81,7 +85,7 @@ func TestTray(t *testing.T) {
 	if !tt.HasText("暂无可核算记录") {
 		t.Fatalf("preview leaked to tray: %v", tt.Texts())
 	}
-	if title, _ := trayText(v.live.Peek()); title != "" {
+	if title, _ := trayText(v.live.Peek()); title != (menuSpeed{}) {
 		t.Fatal(title)
 	}
 	snapshot(t, "tray-empty", tt.Image())
@@ -95,11 +99,11 @@ func TestTray(t *testing.T) {
 	tt.SetScale(2)
 	snapshot(t, "tray@2x", tt.Image())
 	tt.SetScale(1)
-	if title, _ := trayText(d); title != "≈86 tok/s" {
+	if title, _ := trayText(d); title.generated != "≈86" || title.consumed == "" {
 		t.Fatal(title)
 	}
 	d.Sources[usage.Gravity] = monitor.Source{Status: index.Status{Authorized: true, Enabled: true}, Progress: index.Progress{Missing: true}}
-	if title, _ := trayText(d); title != "≈86 tok/s" {
+	if title, _ := trayText(d); title.generated != "≈86" || title.consumed == "" {
 		t.Fatal(title)
 	}
 	if err := tt.Click("数据来源"); err != nil || v.page.Peek() != sources || v.preview.Peek() != nil {

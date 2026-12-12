@@ -21,6 +21,7 @@ type desktop struct {
 	v        *view
 	win, pop *mygo.Window
 	tray     *mygo.Tray
+	lastMenu menuSpeed
 	worker   *monitor.Worker
 	cancel   context.CancelFunc
 	finished chan struct{}
@@ -211,18 +212,22 @@ func (d *desktop) updateTray(snap *monitor.Snapshot) {
 	if d.tray == nil {
 		return
 	}
-	title, tip := trayText(snap)
+	menu, tip := trayText(snap)
 	if runtime.GOOS == "darwin" {
 		if d.v.hideSpeed.Peek() {
-			title = ""
+			menu = menuSpeed{}
 		}
-		d.tray.SetTitle(title)
+		if menu != d.lastMenu {
+			if err := d.tray.SetIcon(menu.template(), true); err == nil {
+				d.lastMenu = menu
+			}
+		}
 	}
 	d.tray.SetToolTip(tip)
 }
 
 // A display preference is local to this installation, independent of grants.
-// A missing setting retains the short numeric title.
+// The default shows compact readouts while active.
 func readIconOnly(path string) bool {
 	if path == "" {
 		return false

@@ -12,7 +12,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.1.1"
+const Version = "0.1.2"
 const (
 	overview = iota
 	models
@@ -275,11 +275,12 @@ func demo(now time.Time) *monitor.Snapshot {
 			input := factors[(2*j+5*i)%len(factors)] * int64(246-i*80)
 			counts := usage.Counts{Input: input, Read: input * int64(5+i) / 10, Write: input / 13, Output: speed*int64(12-i*3) + 1, Reason: speed * 3}
 			event := usage.Record{Tool: tool, At: at.UnixMilli(), Model: model[i], Project: usage.Project{ID: project, Name: project}, Counts: counts}
-			sample := usage.Sample{Record: event}
 			if i == 0 {
-				sample.GenerationMS = 12_000
+				message := event
+				message.Counts = usage.Counts{}
+				d.Recent = append(d.Recent, usage.Sample{Record: message, MessageTokens: speed * 8, GenerationMS: 8000})
 			}
-			d.Recent = append(d.Recent, sample)
+			d.Recent = append(d.Recent, usage.Sample{Record: event})
 			d.Rows = append(d.Rows, usage.Bucket{Tool: tool, Day: at.Format(time.DateOnly), Hour: at.Hour(), Model: event.Model, Project: event.Project, Counts: counts})
 		}
 	}

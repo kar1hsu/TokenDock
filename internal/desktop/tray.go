@@ -20,8 +20,7 @@ func today(snap *monitor.Snapshot) usage.Report {
 	return usage.Filter{Days: usage.Today}.Report(snap.Rows, snap.Time)
 }
 
-// Keep titles short enough to sit comfortably among system menu extras.
-// AppKit uses proportional lettering with stable-width digits by default.
+// Keep wide numbers readable in small spaces.
 func glance(n int64) string {
 	if n < 1000 {
 		return number(n)
@@ -39,33 +38,35 @@ func glance(n int64) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + units[unit]
 }
 
-func trayText(snap *monitor.Snapshot) (string, string) {
-	report := today(snap)
+func trayText(snap *monitor.Snapshot) (menuSpeed, string) {
+	var menu menuSpeed
 	if snap == nil || !snap.HasSources() {
-		return "", "TokenDock · 请开启数据来源"
+		return menu, "TokenDock · 请开启数据来源"
 	}
-	rates := usage.Filter{}.Rates(snap.Recent, snap.Now())
-	current := rates.Current()
-	if len(report.ByTool) == 0 && current.Responses == 0 {
-		return "", "TokenDock · 今日暂无用量记录"
+	report := today(snap)
+	current := usage.Filter{}.Rates(snap.Recent, snap.Now()).Current()
+	if len(report.ByTool) == 0 && current.Responses == 0 && current.Timed == 0 {
+		return menu, "TokenDock · 今日暂无用量记录"
 	}
 	tip := "TokenDock · 今日 " + number(report.Total()) + " tokens"
+	if len(report.ByTool) == 0 && current.Timed > 0 {
+		tip = "TokenDock · 等待今日用量记录"
+	}
 	if coverage(snap, report, "") != "" {
 		tip += "（部分数据）"
 	}
 	active := tracking(snap, "")
-	g, c := generation.text(current, active), consumption.text(current, active)
-	if c != "—" {
+	if g := generation.text(current, active); g != "—" {
+		menu.generated = estimate(g)
+		tip += "\n生成速度 " + menu.generated + " tok/s"
+	}
+	if c := consumption.text(current, active); c != "—" {
 		tip += "\n消耗速度 " + c + " tok/min"
+		if current.Total() > 0 {
+			menu.consumed = glance(current.Total())
+		}
 	}
-	if g != "—" {
-		tip += "\n生成速度 ≈" + g + " tok/s"
-		return "≈" + g + " tok/s", tip
-	}
-	if c == "—" {
-		return "", tip
-	}
-	return glance(current.Total()) + " tok/min", tip
+	return menu, tip
 }
 
 const popW, popH = 348, 408
@@ -94,9 +95,9 @@ func (v *view) panel() {
 			}
 			r := today(d)
 			rates := usage.Filter{}.Rates(d.Recent, d.Now())
-			if len(r.ByTool) > 0 || hasRates(&rates, consumption) {
+			if len(r.ByTool) > 0 || anySpeeds(&rates) {
 				speedHeader(&rates, tracking(d, ""), pref, true)
-				if hasRates(&rates, consumption) {
+				if anySpeeds(&rates) {
 					miniRates(&rates, chartSpeed(&rates, pref.Get()))
 				} else {
 					dayBars(r, d.Time.Hour())
@@ -104,6 +105,10 @@ func (v *view) panel() {
 				ui.Row().Style(row, s.Height(24), s.MarginTop(12)).Children(func() {
 					word("今日用量", 13, s.Medium, bodyText)
 					ui.Spacer()
+					if len(r.ByTool) == 0 {
+						word("—", 16, s.Medium, muted).Tooltip("等待今日用量记录")
+						return
+					}
 					word(number(r.Total()), 16, s.Semibold, ink).Style(num).Tooltip("输入 " + number(r.Input) + " · 输出 " + number(r.Output) + " · 缓存命中 " + cacheRate(r.Counts))
 				})
 			} else {
@@ -122,7 +127,7 @@ func (v *view) panel() {
 				src := d.Sources[t]
 				c, ok := r.ByTool[t]
 				b := ui.ButtonBase().Label("打开 "+t.Name()).Style(row, s.Gap(9), s.PaddingX(4), s.Height(39), s.Radius(8), s.TextColor(axis), s.Hover(s.Background(ink.Alpha(.055)))).OnClick(func() {
-					if ok {
+					if ok || rates.ByTool[t].Timed > 0 {
 						v.open(overview)
 						v.period.Set(livePeriod)
 						v.tool.Set(t.Name())
@@ -136,6 +141,8 @@ func (v *view) panel() {
 					ui.Spacer()
 					if ok {
 						word(number(c.Total()), 13, s.Semibold, ink).Style(num)
+					} else if rates.ByTool[t].Timed > 0 {
+						word("等待用量记录", 12, s.Regular, muted)
 					} else {
 						status, c := statusOf(src)
 						if src.Enabled && c == turquoise {

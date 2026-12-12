@@ -20,19 +20,29 @@ type choices struct {
 	idByName, nameByID map[string]string
 }
 
-func options(rows []usage.Bucket) choices {
+func options(d *monitor.Snapshot) choices {
 	o := choices{idByName: map[string]string{}, nameByID: map[string]string{}}
 	models := map[string]bool{}
 	projects := map[usage.Project]bool{}
 	counts := map[string]int{}
-	for _, b := range rows {
-		if !models[b.Model] {
-			models[b.Model] = true
-			o.models = append(o.models, b.Model)
+	add := func(model string, project usage.Project) {
+		if !models[model] {
+			models[model] = true
+			o.models = append(o.models, model)
 		}
-		if !projects[b.Project] {
-			projects[b.Project] = true
-			counts[b.Project.Name]++
+		if !projects[project] {
+			projects[project] = true
+			counts[project.Name]++
+		}
+	}
+	for _, b := range d.Rows {
+		add(b.Model, b.Project)
+	}
+	now := d.Now().UnixMilli()
+	for _, m := range d.Recent {
+		age := now - m.At
+		if m.MessageTokens > 0 && age >= 0 && age < usage.RateHistory.Milliseconds() {
+			add(m.Model, m.Project)
 		}
 	}
 	for p := range projects {
@@ -134,8 +144,8 @@ func (v *view) controls(mode *ui.Signal[measure], pref *ui.Signal[speedKind]) {
 					list  func() []string
 				}{
 					{"工具", v.tool, func() []string { return []string{"全部工具", "Codex", "Claude Code", "Antigravity"} }},
-					{"模型", v.model, func() []string { return options(v.current().Rows).models }},
-					{"项目", v.project, func() []string { return options(v.current().Rows).projects }},
+					{"模型", v.model, func() []string { return options(v.current()).models }},
+					{"项目", v.project, func() []string { return options(v.current()).projects }},
 				} {
 					ui.Column().Style(s.Gap(6)).Children(func() {
 						word(part.title, 12, s.Medium, muted)
@@ -181,7 +191,7 @@ func (v *view) statsPage(page int) {
 			if d == nil {
 				return
 			}
-			f := v.filter(options(d.Rows))
+			f := v.filter(options(d))
 			if page == overview && v.period.Get() == livePeriod {
 				rates := f.Rates(d.Recent, d.Now())
 				speedHeader(&rates, tracking(d, f.Tool), pref, false)
@@ -239,10 +249,12 @@ func (v *view) statsPage(page int) {
 			ui.ScrollView().Style(grow, s.MinHeight(0)).Children(func() { v.aliasEditor(d) })
 			return
 		}
-		o := options(d.Rows)
+		o := options(d)
 		f := v.filter(o)
 		r, rates := v.report(d, f)
-		if len(r.ByTool) == 0 && (rates == nil || !hasRates(rates, consumption) || page != overview && rates.Current().Responses == 0) {
+		// A message can arrive before today's first token usage record.
+		live := rates != nil && (len(rates.ByTool) > 0 || page == overview && anySpeeds(rates))
+		if len(r.ByTool) == 0 && !live {
 			v.empty(d)
 			return
 		}
@@ -428,7 +440,7 @@ func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, c
 					cur := rates.ByTool[t]
 					speed = &cur
 				}
-				if ok || speed != nil && speed.Responses > 0 {
+				if ok || speed != nil && (speed.Responses > 0 || speed.Timed > 0) {
 					tableCounts(c, r.Total(), toolColor(t), speed, tracking(d, t))
 				} else {
 					status := "暂无记录"

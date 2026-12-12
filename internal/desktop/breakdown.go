@@ -124,8 +124,8 @@ func tableCounts(c usage.Counts, total int64, col s.Color, speed *usage.Rate, ac
 		if speed != nil && i < 2 {
 			kind := []speedKind{generation, consumption}[i]
 			txt, hint = kind.text(*speed, active), kind.hint(*speed, active)
-			if i == 0 && txt != "—" {
-				txt = "≈" + txt
+			if i == 0 {
+				txt = estimate(txt)
 			}
 			if txt == "—" {
 				color = axis

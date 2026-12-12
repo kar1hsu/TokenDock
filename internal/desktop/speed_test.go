@@ -101,7 +101,7 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	d.Sources[usage.Claude] = src
 	var recent []usage.Sample
 	for _, a := range d.Recent {
-		if a.Tool == usage.Claude {
+		if a.Tool == usage.Claude || a.MessageTokens > 0 {
 			continue
 		}
 		a.GenerationMS = 0
@@ -112,7 +112,7 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	}
 	d.Recent = recent
 	title, tip := trayText(d)
-	if !strings.HasSuffix(title, " tok/min") || strings.ContainsAny(title, "*≈") || !strings.Contains(tip, "部分数据") || strings.Contains(tip, "tok/s") {
+	if title.generated != "" || title.consumed == "" || !strings.Contains(tip, " tok/min") || strings.ContainsAny(title.consumed, "*≈") || !strings.Contains(tip, "部分数据") || strings.Contains(tip, "tok/s") {
 		t.Fatal(title, tip)
 	}
 	v := newView()
@@ -153,7 +153,7 @@ func TestUntimedAndIdleLayouts(t *testing.T) {
 	if !main.HasText("近 15 分钟暂无记录") {
 		t.Fatal(main.Texts())
 	}
-	if got, _ := trayText(&idle); got != "0 tok/min" {
+	if got, _ := trayText(&idle); got != (menuSpeed{}) {
 		t.Fatalf("stale tray rate: %q", got)
 	}
 	snapshot(t, "idle", main.Image())
@@ -167,17 +167,17 @@ func TestTrayTitleBoundaries(t *testing.T) {
 			t.Fatalf("glance(%d)=%q", n, got)
 		}
 	}
-	if s, _ := trayText(nil); s != "" {
+	if s, _ := trayText(nil); s != (menuSpeed{}) {
 		t.Fatal(s)
 	}
 	d := demo(time.Now())
 	// Only the newest minute is eligible for the persistent title.
 	d.RateTime = d.Time.Add(54 * time.Second)
-	if s, _ := trayText(d); s != "0 tok/min" {
+	if s, _ := trayText(d); s != (menuSpeed{}) {
 		t.Fatal(s)
 	}
 	d.Sources = map[usage.Tool]monitor.Source{}
-	if s, _ := trayText(d); s != "" {
+	if s, _ := trayText(d); s != (menuSpeed{}) {
 		t.Fatal("no grant", s)
 	}
 }

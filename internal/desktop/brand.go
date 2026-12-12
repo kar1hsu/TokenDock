@@ -75,16 +75,26 @@ func dockImage() *image.RGBA {
 }
 
 func trayImage(template bool) []byte {
+	size := 24
+	if template {
+		size = 18
+	}
+	return statusPNG(size, size, func(p *ui.Painter, r ui.Rect) {
+		if template {
+			stems(p, r, true)
+		} else {
+			drawBrand(p, r)
+		}
+	})
+}
+
+// Render each macOS template at the final 18 pt height to avoid a
+// second resampling of the glyph edges.
+func statusPNG(width, height int, paint func(*ui.Painter, ui.Rect)) []byte {
 	img := ui.Render(func() {
 		ui.Current().Root().Style(s.Background(s.Transparent))
-		ui.Box().Style(fill).Draw(func(p *ui.Painter, r ui.Rect) {
-			if template {
-				stems(p, r, true)
-			} else {
-				drawBrand(p, r)
-			}
-		})
-	}, 24, 24, 2)
+		ui.Box().Style(fill).Draw(paint)
+	}, width, height, 2)
 	var b bytes.Buffer
 	_ = png.Encode(&b, img)
 	return b.Bytes()
