@@ -58,7 +58,7 @@ func TestNativeSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	d := &desktop{}
+	d := &desktop{prefFile: filepath.Join(home, "app-data", "menubar")}
 	mygo.RunOnMain(func() { d.bindLifecycle(); d.ready(db) })
 	defer d.stop()
 	waitFor := func(label string, cond func() bool) {
@@ -80,7 +80,10 @@ func TestNativeSmoke(t *testing.T) {
 		return d.win.IsVisible() && d.tray != nil && s != nil && !s.HasSources() && d.v.page.Peek() == sources
 	})
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
-	waitFor("initial scan of a synthetic Antigravity log", func() bool { return today(d.v.live.Peek()).Total() == 108 })
+	waitFor("synthetic Antigravity consumption", func() bool {
+		title, _ := trayText(d.v.live.Peek())
+		return title == "108 tok/min"
+	})
 	mygo.RunOnMain(func() { d.win.Close() })
 	waitFor("closing hides window without exiting", func() bool { return !d.win.IsVisible() && !d.win.IsDestroyed() })
 	mygo.RunOnMain(d.toggle)
@@ -88,9 +91,39 @@ func TestNativeSmoke(t *testing.T) {
 	if err := os.WriteFile(log, []byte(one+row(2)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("OS file notification updates the tray in the background", func() bool { return today(d.v.live.Peek()).Total() == 216 })
+	waitFor("OS file notification updates the tray in the background", func() bool {
+		title, _ := trayText(d.v.live.Peek())
+		return title == "216 tok/min"
+	})
+	codex := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(codex, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(-time.Second)
+	data := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}
+{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","duration_ms":2500,"time_to_first_token_ms":500}}
+`, now.Add(-2500*time.Millisecond).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(codex, "rollout-example.jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Codex})
+	waitFor("timed Codex response takes priority over total consumption", func() bool {
+		title, _ := trayText(d.v.live.Peek())
+		return title == "≈40 tok/s"
+	})
+	if d.v.toggleSpeed != nil {
+		mygo.RunOnMain(d.v.toggleSpeed)
+		waitFor("icon only preference saved", func() bool { return d.v.hideSpeed.Peek() && readIconOnly(d.prefFile) })
+		mygo.RunOnMain(d.v.toggleSpeed)
+	}
 	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })
+	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Codex})
+	waitFor("removing timed source restores consumption speed", func() bool {
+		title, _ := trayText(d.v.live.Peek())
+		return title == "216 tok/min"
+	})
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Gravity})
 	waitFor("revocation clears derived data", func() bool { return !d.v.live.Peek().HasSources() && len(d.v.live.Peek().Rows) == 0 })
 }

@@ -17,6 +17,7 @@ import (
 )
 
 type desktop struct {
+	prefFile string
 	v        *view
 	win, pop *mygo.Window
 	tray     *mygo.Tray
@@ -36,6 +37,9 @@ func (d *desktop) show(page int) {
 	if page >= 0 {
 		d.v.preview.Set(nil)
 		d.v.reset()
+		if page == overview {
+			d.v.period.Set(livePeriod)
+		}
 		d.v.navigate(page)
 	}
 	if runtime.GOOS == "darwin" {
@@ -91,25 +95,32 @@ func (d *desktop) publish(snap *monitor.Snapshot) {
 			return
 		}
 		d.v.apply(snap)
-		if d.tray != nil {
-			title, tip := trayText(snap)
-			if runtime.GOOS == "darwin" {
-				d.tray.SetTitle(title)
-			}
-			d.tray.SetToolTip(tip)
-		}
+		d.updateTray(snap)
 	})
 }
 
 func (d *desktop) ready(store *index.Store) {
 	d.v = newView()
+	if runtime.GOOS == "darwin" {
+		d.v.hideSpeed.Set(readIconOnly(d.prefFile))
+		d.v.toggleSpeed = func() {
+			next := !d.v.hideSpeed.Peek()
+			if err := saveIconOnly(d.prefFile, next); err != nil {
+				d.v.errorText.Set("无法保存菜单栏偏好")
+				return
+			}
+			d.v.hideSpeed.Set(next)
+			d.updateTray(d.v.live.Peek())
+		}
+	}
 	d.worker = monitor.New(store, watch, d.publish)
 	d.v.send = d.worker.Submit
 	d.v.choose = d.choose
 	d.v.quit = mygo.App.Quit
 	d.v.open = d.show
 	d.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: "TokenDock", Width: 1072, Height: 750, MinWidth: 888, MinHeight: 615,
+		Title: "TokenDock", Width: 1040, Height: 712, MinWidth: 880, MinHeight: 610,
+		TrafficLightPosition: &mygo.Point{X: 18, Y: 22}, TitleBarHeight: toolbarH,
 		TitleBarStyle: mygo.TitleBarHidden, Content: ui.View(d.v.main),
 	})
 	if err := d.installTray(); err != nil {
@@ -161,7 +172,7 @@ func Run() error {
 		return errors.New("无法打开 TokenDock 本地索引")
 	}
 	defer db.Close()
-	d := &desktop{}
+	d := &desktop{prefFile: filepath.Join(dir, "TokenDock", "menubar")}
 	d.bindLifecycle()
 	mygo.App.WhenReady(func() { d.ready(db) })
 	err = mygo.App.Run()
@@ -194,4 +205,51 @@ func (d *desktop) bindLifecycle() {
 			d.show(-1)
 		}
 	})
+}
+
+func (d *desktop) updateTray(snap *monitor.Snapshot) {
+	if d.tray == nil {
+		return
+	}
+	title, tip := trayText(snap)
+	if runtime.GOOS == "darwin" {
+		if d.v.hideSpeed.Peek() {
+			title = ""
+		}
+		d.tray.SetTitle(title)
+	}
+	d.tray.SetToolTip(tip)
+}
+
+// A display preference is local to this installation, independent of grants.
+// A missing setting retains the short numeric title.
+func readIconOnly(path string) bool {
+	if path == "" {
+		return false
+	}
+	b, err := os.ReadFile(path)
+	return err == nil && string(b) == "icon"
+}
+
+func saveIconOnly(path string, iconOnly bool) error {
+	if path == "" {
+		return nil
+	}
+	value := "speed"
+	if iconOnly {
+		value = "icon"
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".menubar-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.WriteString(value)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	return os.Rename(tmp.Name(), path)
 }

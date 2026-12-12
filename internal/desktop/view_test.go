@@ -40,14 +40,14 @@ func TestBrand(t *testing.T) {
 		if err != nil || img.Bounds() != image.Rect(0, 0, 48, 48) {
 			t.Fatalf("invalid tray image, template %v: %v", template, err)
 		}
-		if _, _, _, a := img.At(24, 24).RGBA(); a == 0 {
+		if _, _, _, a := img.At(33, 25).RGBA(); a == 0 {
 			t.Fatalf("missing icon, template %v", template)
 		}
 		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
 			t.Fatalf("opaque tray background, template %v", template)
 		}
 		if template {
-			if _, _, _, a := img.At(24, 14).RGBA(); a != 0 {
+			if _, _, _, a := img.At(10, 10).RGBA(); a != 0 {
 				t.Fatal("template must preserve holes in the glyph")
 			}
 			snapshot(t, "template", img)
@@ -55,9 +55,21 @@ func TestBrand(t *testing.T) {
 			snapshot(t, "badge", img)
 		}
 	}
-	if os.Getenv("TOKENDOCK_SNAPSHOTS") != "" {
-		snapshot(t, "icon", brandImage(256, 4))
+	app := dockImage()
+	if app.Bounds() != image.Rect(0, 0, 1024, 1024) {
+		t.Fatal("unexpected asset canvas")
 	}
+	for _, pt := range []image.Point{{86, 512}, {940, 512}, {512, 86}, {512, 940}} {
+		if app.RGBAAt(pt.X, pt.Y).A >= 128 {
+			t.Fatalf("excess icon footprint %v", pt)
+		}
+	}
+	for _, pt := range []image.Point{{103, 512}, {920, 512}, {512, 103}, {512, 920}} {
+		if app.RGBAAt(pt.X, pt.Y).A < 240 {
+			t.Fatalf("undersized body %v", pt)
+		}
+	}
+	snapshot(t, "icon", app)
 }
 
 func TestTray(t *testing.T) {
@@ -65,7 +77,7 @@ func TestTray(t *testing.T) {
 	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
 	v.apply(&monitor.Snapshot{Time: now})
 	v.sample()
-	tt := ui.NewTester(v.panel, 352, 396)
+	tt := ui.NewTester(v.panel, popW, popH)
 	if !tt.HasText("暂无可核算记录") {
 		t.Fatalf("preview leaked to tray: %v", tt.Texts())
 	}
@@ -80,11 +92,14 @@ func TestTray(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	snapshot(t, "tray", tt.Image())
-	if title, _ := trayText(d); title != short(today(d).Total()) {
+	tt.SetScale(2)
+	snapshot(t, "tray@2x", tt.Image())
+	tt.SetScale(1)
+	if title, _ := trayText(d); title != "≈86 tok/s" {
 		t.Fatal(title)
 	}
 	d.Sources[usage.Gravity] = monitor.Source{Status: index.Status{Authorized: true, Enabled: true}, Progress: index.Progress{Missing: true}}
-	if title, _ := trayText(d); title != short(today(d).Total())+"*" {
+	if title, _ := trayText(d); title != "≈86 tok/s" {
 		t.Fatal(title)
 	}
 	if err := tt.Click("数据来源"); err != nil || v.page.Peek() != sources || v.preview.Peek() != nil {
@@ -112,7 +127,7 @@ func TestPreviewAndOptIn(t *testing.T) {
 	}
 	snapshot(t, "sources", tt.Image())
 	click("查看示例")
-	if !tt.HasText("Token 总量") || !tt.HasText("退出示例") {
+	if !tt.HasText("生成速度") || !tt.HasText("退出示例") {
 		t.Fatal(tt.Texts())
 	}
 	click("模型分析")
@@ -153,10 +168,13 @@ func TestDashboardSizes(t *testing.T) {
 		page, days, w, h int
 		dark             bool
 	}{
-		{"overview", overview, 1, 1072, 732, false},
+		{"overview", overview, livePeriod, 1040, 712, false},
+		{"history", overview, 1, 1072, 732, false},
+		{"small", overview, livePeriod, 880, 610, true},
 		{"compact", overview, 2, 888, 630, true},
-		{"projects", projects, 0, 1072, 732, false},
-		{"models", models, 0, 940, 660, false},
+		{"projects", projects, livePeriod, 1072, 732, false},
+		{"models", models, livePeriod, 940, 660, false},
+		{"project-history", projects, 1, 888, 630, true},
 		{"enabled", sources, 1, 888, 630, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -172,6 +190,10 @@ func TestDashboardSizes(t *testing.T) {
 				t.Errorf("untracked %v", u)
 			}
 			snapshot(t, tc.name, tt.Image())
+			if tc.name == "overview" || tc.name == "projects" || tc.name == "history" {
+				tt.SetScale(2)
+				snapshot(t, tc.name+"@2x", tt.Image())
+			}
 		})
 	}
 }
@@ -194,7 +216,15 @@ func TestSourceControlsAndProjectAlias(t *testing.T) {
 	click("项目别名")
 	click("编辑 Orbit API")
 	click("编辑别名")
-	tt.Type("同一工作区")
+	tt.Type("同一")
+	next := *d
+	next.RateTime = d.Time.Add(time.Minute)
+	v.apply(&next)
+	tt.Frame()
+	if !tt.Focused("编辑别名") {
+		t.Fatal("a live update interrupted alias entry")
+	}
+	tt.Type("工作区")
 	click("保存")
 	if len(cmds) != 1 || cmds[0].Action != monitor.Alias || cmds[0].Title != "同一工作区" || cmds[0].ProjectID != "c34dddc1" {
 		t.Fatal(cmds)

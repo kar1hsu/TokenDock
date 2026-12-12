@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -10,73 +11,285 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-func trend(r usage.Report, days usage.Interval, now time.Time) {
-	ui.Column().Style(surface, s.Padding(18, 21, 14, 21), s.Gap(16)).Children(func() {
-		ui.Row().Style(row, s.Gap(16)).Children(func() {
-			ui.Text("用量趋势").Style(section)
-			ui.Spacer()
-			for i, label := range []string{"其他输入", "缓存读取", "输出"} {
-				ui.Row().Style(row, s.Gap(5)).Children(func() {
-					dot([]s.Color{accent, turquoise, coral}[i], 8)
-					word(label, 11, s.Regular, muted)
-				})
-			}
-		})
-		labels := make([]string, len(r.Slots))
-		var largest int64
-		for i, c := range r.Slots {
-			if days == usage.Today {
-				labels[i] = fmt.Sprintf("%02d:00", i)
+type measure int
+
+const (
+	totalView measure = iota
+	inputView
+	outputView
+	readView
+)
+
+func (m measure) value(c usage.Counts) int64 {
+	switch m {
+	case inputView:
+		return c.Input
+	case outputView:
+		return c.Output
+	case readView:
+		return c.Read
+	}
+	return c.Total()
+}
+func (m measure) title() string {
+	return [...]string{"Token 总量", "输入 Token", "输出 Token", "缓存读取"}[m]
+}
+func (m measure) color() s.Color {
+	return [...]s.Color{flame, pair("#4A78DD", "#82A8FF"), pair("#9463D9", "#B697FF"), pair("#119C81", "#4FD1AB")}[m]
+}
+
+func chartLabel(day usage.Interval, t time.Time, i, n int) string {
+	if day == usage.Today {
+		return fmt.Sprintf("%02d:00", i)
+	}
+	return t.AddDate(0, 0, i-n+1).Format("01/02")
+}
+
+// Harmonic-mean tangents keep a smooth curve within each pair of
+// measurements. A local maximum or minimum has a horizontal tangent.
+func trace(pts []ui.Point) ui.Path {
+	var path ui.Path
+	if len(pts) == 0 {
+		return path
+	}
+	path.MoveTo(pts[0].X, pts[0].Y)
+	slope := func(i int) float32 {
+		if i == 0 {
+			return pts[1].Y - pts[0].Y
+		}
+		if i == len(pts)-1 {
+			return pts[i].Y - pts[i-1].Y
+		}
+		a, b := pts[i].Y-pts[i-1].Y, pts[i+1].Y-pts[i].Y
+		if a*b <= 0 {
+			return 0
+		}
+		return 2 * a * b / (a + b)
+	}
+	for i := 1; i < len(pts); i++ {
+		a, b := pts[i-1], pts[i]
+		dx := (b.X - a.X) / 3
+		path.CubeTo(a.X+dx, a.Y+slope(i-1)/3, b.X-dx, b.Y-slope(i)/3, b.X, b.Y)
+	}
+	return path
+}
+
+func wash(p *ui.Painter, points []ui.Point, floor, width float32, col s.Color) {
+	if len(points) < 2 {
+		return
+	}
+	path := trace(points)
+	fillPath := trace(points)
+	fillPath.LineTo(points[len(points)-1].X, floor).LineTo(points[0].X, floor).Close()
+	p.FillPathGradient(&fillPath, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+		{At: 0, Color: col.Alpha(.22)}, {At: .63, Color: col.Alpha(.073)}, {At: 1, Color: col.Alpha(.008)},
+	}})
+	p.StrokePath(&path, width, col)
+}
+
+func mark(p *ui.Painter, x, y, r float32, col s.Color) {
+	p.Fill(ui.Rect{X: x - r, Y: y - r, W: r * 2, H: r * 2}, col, r)
+}
+
+func drawLabel(p *ui.Painter, text string, x, y, align float32, sz int, weight s.Weight, col s.Color) {
+	spans := []ui.Span{{Text: text, Style: s.Of(s.FontSize(sz), s.FontWeight(weight), s.TextColor(col), s.FontFeatures("tnum"))}}
+	l := ui.ShapeRichText(spans, s.Of(), 0)
+	p.TextSpans(l, spans, x-l.Width*align, y-l.Height/2, col)
+}
+
+func guide(p *ui.Painter, x1, y1, x2, y2 float32, c s.Color) {
+	var path ui.Path
+	path.MoveTo(x1, y1).LineTo(x2, y2).Dash(0, 2, 4)
+	p.StrokePath(&path, 1, c)
+}
+
+func chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Counts, known bool) {
+	w, h := float32(213), float32(121)
+	if !known {
+		w, h = 146, 60
+	}
+	left := x + 14
+	if left+w > b.X+b.W {
+		left = x - w - 14
+	}
+	box := ui.Rect{X: max(b.X, left), Y: max(b.Y, min(y-h/2, b.Y+b.H-h)), W: w, H: h}
+	p.Shadow(box, 11, 0, 4, 18, 0, black.Alpha(.15))
+	p.Fill(box, paper, 11)
+	p.Border(box, edge, 1, 11)
+	drawLabel(p, when, box.X+13, box.Y+17, 0, 12, s.Semibold, ink)
+	if !known {
+		drawLabel(p, "暂无可核算记录", box.X+13, box.Y+40, 0, 12, s.Regular, muted)
+		return
+	}
+	for i, item := range []struct{ label, value string }{
+		{"Token 总量", number(c.Total())}, {"输入", number(c.Input)}, {"输出", number(c.Output)}, {"缓存读取", breakdown(c.Read, c.Missing&usage.NoRead != 0, number)},
+	} {
+		yy := box.Y + 42 + float32(i)*21
+		drawLabel(p, item.label, box.X+13, yy, 0, 12, s.Regular, muted)
+		drawLabel(p, item.value, box.X+w-13, yy, 1, 12, s.Semibold, ink)
+	}
+}
+
+func trend(r usage.Report, day usage.Interval, t time.Time, m measure) {
+	n := len(r.Slots)
+	values := make([]float64, n)
+	labels := make([]string, n)
+	for i, c := range r.Slots {
+		values[i] = float64(m.value(c))
+		if day == usage.Week || i == n-1 || day == usage.Month && i%5 == 0 || day == usage.Today && i%4 == 0 {
+			labels[i] = chartLabel(day, t, i, n)
+		}
+	}
+	plot(m.title()+"趋势", values, r.Recorded, labels, m.color(), day == usage.Today, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+		chartTip(p, b, pt.X, pt.Y, chartLabel(day, t, i, n), r.Slots[i], r.Recorded[i])
+	})
+}
+
+func axisValue(x float64) string {
+	if math.Trunc(x) != x && x < 100 {
+		return fmt.Sprintf("%.1f", x)
+	}
+	return short(int64(math.Round(x)))
+}
+
+func plot(name string, values []float64, known []bool, labels []string, col s.Color, bars bool, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
+	n := len(values)
+	var largest float64
+	for _, value := range values {
+		largest = max(largest, value)
+	}
+	scale := chart.NewLinear(0, max(1, largest)).Nice(4)
+	ticks := scale.Ticks(4)
+	active := -1
+	const left, right = 46, 20
+	el := ui.Box().Style(s.Grow(1), s.MinHeight(138), s.MinWidth(0)).Label(name)
+	selectPoint := func(i int) {
+		if i != active {
+			active = i
+			el.Repaint()
+		}
+	}
+	el.Focusable().OnFocus(func(in bool) {
+		if !in {
+			selectPoint(-1)
+		}
+	}).OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		switch k.Key {
+		case ui.KeyRight:
+			selectPoint(min(n-1, active+1))
+		case ui.KeyLeft:
+			if active < 0 {
+				selectPoint(n - 1)
 			} else {
-				labels[i] = now.AddDate(0, 0, i-len(labels)+1).Format("01/02")
+				selectPoint(max(0, active-1))
 			}
-			largest = max(largest, c.Total())
+		case ui.KeyHome:
+			selectPoint(0)
+		case ui.KeyEnd:
+			selectPoint(n - 1)
+		case ui.KeyEscape:
+			selectPoint(-1)
+		default:
+			return false
 		}
-		padding := float32(.26)
-		if days == usage.Week {
-			padding = .5
+		return true
+	})
+	el.OnHover(func(in bool) {
+		if !in {
+			selectPoint(-1)
 		}
-		x := chart.NewBand(labels...).Padding(padding, padding/2)
-		y := chart.NewLinear(0, float64(max(4, largest))).Nice(4)
-		y.Format = func(n float64) string { return short(int64(n)) }
-		ticks := y.Ticks(4)
-		var bottom []chart.Tick
-		for i, t := range x.Ticks() {
-			if days == usage.Week || days == usage.Month && (i%5 == 0 || i == 29) || days == usage.Today && (i%4 == 0 || i == 23) {
-				bottom = append(bottom, t)
+	})
+	el.OnPointerMove(func(x, y float32) {
+		b := el.Bounds()
+		w := max(1, b.W-left-right)
+		if x < left-10 || x > w+left+10 || y < 0 || y > b.H-17 {
+			selectPoint(-1)
+			return
+		}
+		i := int(math.Round(float64((x - left) / w * float32(n-1))))
+		selectPoint(min(n-1, max(0, i)))
+	})
+	el.Draw(func(p *ui.Painter, b ui.Rect) {
+		hover := active
+		w, h := max(b.W-left-right, 1), max(1, b.H-42)
+		x0, base := b.X+left, b.Y+b.H-28
+		for _, tick := range ticks {
+			yy := base - h*tick.At
+			if tick.Value == 0 {
+				p.Line(x0, yy, x0+w, yy, 1, faint)
+			} else {
+				guide(p, x0, yy, x0+w, yy, faint)
+			}
+			drawLabel(p, axisValue(tick.Value), x0-12, yy, 1, 11, s.Regular, axis)
+		}
+		last := -1
+		points := make([]ui.Point, n)
+		for i, value := range values {
+			x := x0 + w*float32(i)/float32(n-1)
+			y := base - float32(value/scale.Hi)*h
+			points[i] = ui.Point{X: x, Y: y}
+			if labels[i] != "" {
+				drawLabel(p, labels[i], x, base+18, .5, 11, s.Regular, axis)
+			}
+			if known[i] {
+				last = i
 			}
 		}
-		chart.Plot(chart.Axes{
-			Left: ticks, Bottom: bottom, Gap: 10,
-			Label: func(_ chart.Side, t chart.Tick) {
-				ui.Text(t.Label).Style(s.FontSize(11), s.TextColor(muted), s.NoWrap(true))
-			},
-		}, func(area ui.Element) {
-			area.Draw(func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range ticks {
-					py := chart.Y(r, tick.At)
-					p.Line(r.X, py, r.X+r.W, py, 1, faint)
+		if bars {
+			for i, pt := range points {
+				if !known[i] {
+					continue
 				}
-			})
-			for i, c := range r.Slots {
-				band := x.Band(i)
-				v := []int64{0, c.Input - c.Read, c.Input, c.Total()}
-				for j, color := range []s.Color{accent, turquoise, coral} {
-					if v[j+1] == v[j] {
-						continue
+				bw := min(16, w/float32(n)*.56)
+				box := ui.Rect{X: pt.X - bw/2, Y: pt.Y, W: bw, H: max(1, base-pt.Y)}
+				c := col
+				if hover != -1 && hover != i {
+					c = col.Alpha(.45)
+				}
+				p.FillGradient(box, ui.LinearGradient{From: c, To: c.Alpha(.67), Angle: 180}, min(bw/3, box.H/2))
+			}
+		} else {
+			// A gap is not an observation of zero. Only fill contiguous runs.
+			for i := 0; i < n; {
+				if !known[i] {
+					i++
+					continue
+				}
+				end := i + 1
+				for end < n && known[end] {
+					end++
+				}
+				wash(p, points[i:end], base, 2.6, col)
+				for j := i; j < end; j++ {
+					if n == 7 || end == i+1 {
+						mark(p, points[j].X, points[j].Y, 3.9, paper)
+						mark(p, points[j].X, points[j].Y, 2.45, col)
 					}
-					radius := float32(0)
-					if v[j+1] == c.Total() {
-						radius = 4
-					}
-					chart.Rect(band, y.Span(float64(v[j]), float64(v[j+1]))).Style(s.Background(color), s.Radius(radius, radius, 0, 0))
 				}
-				hint := fmt.Sprintf("%s   ·   %s tokens\n输入 %s   其中缓存 %s\n输出 %s   其中推理 %s", labels[i], number(c.Total()), number(c.Input), breakdown(c.Read, c.Missing&usage.NoRead != 0, number), number(c.Output), breakdown(c.Reason, c.Missing&usage.NoReason != 0, number))
-				if !r.Recorded[i] {
-					hint = labels[i] + "   ·   暂无可核算记录"
-				}
-				chart.Rect(band, chart.Span{Lo: 0, Hi: 1}).Label(hint).Tooltip(hint).Style(s.Radius(4), s.Hover(s.Background(ink.Alpha(.055))))
+				i = end
 			}
-		}).Label("按时间统计的输入、缓存与输出").Style(s.Height(166))
+		}
+		focus := hover
+		if hover < 0 && !bars {
+			focus = last
+		}
+		if focus < 0 {
+			return
+		}
+		pt := points[focus]
+		if hover >= 0 {
+			guide(p, pt.X, base-h, pt.X, base, col.Alpha(.60))
+		}
+		if known[focus] && !bars {
+			mark(p, pt.X, pt.Y, 9, col.Alpha(.13))
+			mark(p, pt.X, pt.Y, 5.5, paper)
+			mark(p, pt.X, pt.Y, 3.8, col)
+		}
+		if hover >= 0 {
+			tooltip(p, b, pt, hover)
+		}
 	})
 }

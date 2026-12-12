@@ -8,71 +8,75 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
 func pair(day, night string) s.Color { return s.LightDark(s.Hex(day), s.Hex(night)) }
 
 var (
-	canvas     = pair("#F5F7FC", "#12141D")
-	paper      = pair("#FFFFFF", "#1C1F2C")
-	ink        = pair("#151D32", "#F1F3FC")
-	muted      = pair("#68738A", "#AFB9CF")
-	faint      = pair("#E4E8F1", "#323748")
-	subtle     = pair("#F0F3F9", "#282C3B")
-	accent     = pair("#4758DC", "#9EA8FF")
-	primary    = s.Hex("#4656D7")
-	turquoise  = pair("#149C88", "#45D5BB")
-	coral      = pair("#EE9055", "#F8A773")
-	warning    = pair("#A76018", "#F8B366")
-	danger     = pair("#B63B53", "#FF91A5")
-	tint       = pair("#E9EDFF", "#2A3258")
-	greenTint  = pair("#DEF6EE", "#16463C")
-	white      = s.Hex("#ffffff")
-	slate      = s.Hex("#182135")
-	sideText   = s.Hex("#B6C1D9")
-	sideMuted  = s.Hex("#92A0BD")
-	sideSoft   = s.Hex("#27324A")
+	canvas     = pair("#F7F7F8", "#18181B")
+	paper      = pair("#FFFFFF", "#1D1D20")
+	field      = pair("#F5F5F6", "#28282C")
+	subtle     = pair("#ECECEE", "#333338")
+	ink        = pair("#1B1B20", "#F6F6F7")
+	bodyText   = pair("#494950", "#D4D4DB")
+	muted      = pair("#78787F", "#A7A7AF")
+	axis       = pair("#888891", "#97979F")
+	faint      = pair("#E9E9EB", "#343438")
+	edge       = pair("#DFDFE2", "#414146")
+	flame      = pair("#F96229", "#FF8651")
+	accent     = pair("#BD460F", "#FF9B64")
+	tint       = pair("#FFF1E8", "#432D23")
+	turquoise  = pair("#148463", "#55CDA6")
+	sage       = pair("#E9F6F1", "#1C3930")
+	warning    = pair("#995713", "#F3B36B")
+	amber      = pair("#E79A29", "#F5BA55")
+	danger     = pair("#C34035", "#FF837D")
+	white      = s.Hex("#FFFFFF")
+	black      = s.Hex("#000000")
 	line       = s.Of(s.Height(1), s.Background(faint), s.NoShrink(true))
 	centered   = s.Of(s.Align(s.Center), s.Justify(s.Center))
 	row        = s.Of(s.Align(s.Center), s.Gap(8))
 	fill       = s.Of(s.Width(s.Fill), s.Height(s.Fill))
 	grow       = s.Of(s.Grow(1), s.MinWidth(0))
 	equal      = s.Of(grow, s.Basis(0))
-	surface    = s.Of(s.Radius(15), s.Background(paper), s.BorderColor(faint), s.BorderWidth(1), s.NoShrink(true))
-	section    = s.Of(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(ink))
+	section    = s.Of(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(ink), s.LetterSpacing(-.3))
 	caption    = s.Of(s.FontSize(12), s.TextColor(muted))
-	small      = s.Of(s.FontSize(11), s.TextColor(muted))
-	actionBase = s.Of(s.Height(34), s.Padding(0, 13), s.Gap(6), s.FontSize(13), s.FontWeight(s.Medium), s.Radius(8), s.NoShrink(true))
-	strong     = s.Of(actionBase, s.Background(primary), s.TextColor(white), s.Hover(s.Background(s.Hex("#3746C2"))), s.Pressed(s.Background(s.Hex("#303EAE"))))
-	soft       = s.Of(actionBase, s.Background(subtle), s.TextColor(ink), s.Hover(s.Background(faint)), s.Pressed(s.Background(tint)))
-	quiet      = s.Of(actionBase, s.TextColor(muted), s.PaddingX(9), s.Hover(s.Background(subtle), s.TextColor(ink)), s.Pressed(s.Background(faint)))
+	num        = s.Of(s.FontFeatures("tnum"), s.LetterSpacing(-.3))
+	lift       = s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: black.Alpha(.07)}, s.BoxShadow{Blur: 1, Color: black.Alpha(.09)})
+	popStyle   = s.Of(s.Background(paper), s.Radius(13), s.Padding(10), s.BorderWidth(1), s.BorderColor(faint), s.Shadow(s.BoxShadow{Y: 5, Blur: 22, Color: black.Alpha(.12)}, s.BoxShadow{Y: 1, Blur: 4, Color: black.Alpha(.07)}))
+	actionBase = s.Of(s.Height(32), s.PaddingX(13), s.Gap(6), s.FontSize(13), s.FontWeight(s.Medium), s.Radius(8), s.NoShrink(true), s.TextColor(bodyText))
+	strong     = s.Of(actionBase, s.Background(ink), s.TextColor(paper), s.Hover(s.Background(bodyText)), s.Pressed(s.Opacity(.78)))
+	soft       = s.Of(actionBase, s.Background(paper), s.BorderWidth(1), s.BorderColor(edge), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: black.Alpha(.035)}), s.Hover(s.Background(field)), s.Pressed(s.Background(subtle)))
+	quiet      = s.Of(actionBase, s.TextColor(muted), s.PaddingX(8), s.Hover(s.Background(ink.Alpha(.055)), s.TextColor(ink)), s.Pressed(s.Background(ink.Alpha(.10))))
 )
 
 func glyph(paths string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="` + paths + `"/></svg>`))
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="` + paths + `"/></svg>`))
 }
 
 var (
-	stackIcon    = glyph("M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17")
-	homeIcon     = glyph("M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z")
+	homeIcon     = glyph("M3 14L8.2 8.8 12.4 13 20.5 4.9 M14.5 5H21V11 M3 20H21")
 	cubeIcon     = glyph("M12 2L21 7V17L12 22L3 17V7Z M3 7L12 12L21 7 M12 12V22 M7.5 4.5L16.5 9.5")
 	folderIcon   = glyph("M2.5 6Q2.5 4 4.5 4H9L12 7H19.5Q21.5 7 21.5 9V18Q21.5 20 19.5 20H4.5Q2.5 20 2.5 18Z M3 10H21")
-	settingsIcon = glyph("M3 6H8 M12 6H21 M3 18H13 M17 18H21 M8 6A2 2 0 1 0 12 6A2 2 0 1 0 8 6 M13 18A2 2 0 1 0 17 18A2 2 0 1 0 13 18")
-	refreshIcon  = glyph("M20 10A8 8 0 0 0 6 6L3.5 9 M3.5 4V9H8.5 M4 14A8 8 0 0 0 18 18L20.5 15 M20.5 20V15H15.5")
-	shieldIcon   = glyph("M12 2L20 5.5V11Q20 18 12 22Q4 18 4 11V5.5Z M8.5 11.8L11 14.3L16 9.3")
-	lockIcon     = glyph("M5 10H19V21H5Z M8 10V7A4 4 0 0 1 16 7V10 M12 14V17")
-	arrowIcon    = glyph("M4 12H20 M13 5L20 12L13 19")
-	exitIcon     = glyph("M12 2V12 M6 5.5A9 9 0 1 0 18 5.5")
+	sourceIcon   = glyph("M8 3V8 M16 3V8 M5 8H19V11A7 7 0 0 1 5 11Z M12 18V21")
+	settingsIcon = glyph("M3 7H7 M11 7H21 M3 17H13 M17 17H21 M7 7A2 2 0 1 0 11 7A2 2 0 1 0 7 7 M13 17A2 2 0 1 0 17 17A2 2 0 1 0 13 17")
+	refreshIcon  = glyph("M20.5 10A8.5 8.5 0 0 0 6.2 6L3.6 8.7 M3.5 3.9V9H8.6 M3.5 14A8.5 8.5 0 0 0 17.8 18L20.4 15.3 M20.5 20.1V15H15.4")
+	arrowIcon    = glyph("M4 12H20M13 5L20 12L13 19")
+	outIcon      = glyph("M6 18L18 6M6 6H18V18")
+	inIcon       = glyph("M18 6L6 18M6 6V18H18")
+	cacheIcon    = glyph("M19 7L12 3L5 7V17L12 21L19 17Z M5 7L12 11L19 7M12 11V21")
+	chevron      = glyph("M9 5L16 12L9 19")
 	eyeIcon      = glyph("M2 12Q12 -3 22 12Q12 27 2 12Z M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12")
+	exitIcon     = glyph("M12 2V12 M6 5.5A9 9 0 1 0 18 5.5")
+	lockIcon     = glyph("M5 10H19V21H5Z M8 10V7A4 4 0 0 1 16 7V10 M12 14V17")
 	closeIcon    = glyph("M6 6L18 18M18 6L6 18")
-	checkIcon    = glyph("M4 13L9 18L20 6")
-	plusIcon     = glyph("M5 12H19M12 5V19")
+	checkIcon    = glyph("M4 12L9 17L20 6")
 	editIcon     = glyph("M4 16L17 3L21 7L8 20L3 21Z M14 6L18 10")
-	chartIcon    = glyph("M4 20V12H7V20Z M11 20V4H14V20Z M18 20V9H21V20Z")
-	codexIcon    = glyph("M2 9Q2 7 4 6L10 2.5Q12 1.5 14 2.5L20 6Q22 7 22 9V15Q22 17 20 18L14 21.5Q12 22.5 10 21.5L4 18Q2 17 2 15Z M7 9L10 12L7 15 M12.5 15H17")
-	claudeIcon   = glyph("M12 2V22 M2 12H22 M5 5L19 19 M5 19L19 5 M8.1 2.7L15.9 21.3 M2.7 8.1L21.3 15.9 M2.7 15.9L21.3 8.1 M8.1 21.3L15.9 2.7")
-	gravityIcon  = glyph("M2 18Q6 18 8 10Q12 -3 16 10Q18 18 22 18 M9 16Q12 9 15 16")
+	chartIcon    = glyph("M5 19V13 M12 19V8 M19 19V3")
+	moreIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="currentColor"><circle cx="4" cy="12" r="1.85"/><circle cx="12" cy="12" r="1.85"/><circle cx="20" cy="12" r="1.85"/></svg>`))
+	calendarIcon = glyph("M6 5H18Q21 5 21 8V18Q21 21 18 21H6Q3 21 3 18V8Q3 5 6 5Z M3 10H21 M8 3V7 M16 3V7")
+	infoIcon     = glyph("M12 2.5A9.5 9.5 0 1 0 12 21.5A9.5 9.5 0 1 0 12 2.5 M12 7.3V7.6 M11 11H12V16H13")
+	clockIcon    = glyph("M12 2.5A9.5 9.5 0 1 0 12 21.5A9.5 9.5 0 1 0 12 2.5 M12 6.5V12L15.5 14.5")
 )
 
 func icon(svg *ui.SVG, size int) { ui.Icon(svg).Style(s.Width(size), s.Height(size), s.NoShrink(true)) }
@@ -96,26 +100,6 @@ func iconAction(label string, img *ui.SVG, fn func()) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(label).Style(quiet, s.Width(32), s.Height(32), s.Padding(0)).OnClick(fn)
 	b.Children(func() { icon(img, 17) })
 	return b
-}
-
-func brand(size int) {
-	ui.Box().Style(centered, s.Width(size), s.Height(size), s.Radius(float32(size)*0.26), s.TextColor(white),
-		ui.GradientFill(ui.LinearGradient{From: s.Hex("#808EFF"), To: s.Hex("#414ECE"), Angle: 145})).Children(func() { icon(stackIcon, size*2/3) })
-}
-
-func identity(t usage.Tool) (*ui.SVG, s.Color, s.Color) {
-	switch t {
-	case usage.Codex:
-		return codexIcon, pair("#235ADD", "#83ACFF"), pair("#EAF1FF", "#213456")
-	case usage.Claude:
-		return claudeIcon, pair("#CF6043", "#FD9876"), pair("#FCEDE6", "#483029")
-	default:
-		return gravityIcon, pair("#147E76", "#6BDDC2"), pair("#E0F6F1", "#193E39")
-	}
-}
-func toolIcon(t usage.Tool, size int) {
-	g, fg, bg := identity(t)
-	ui.Box().Style(centered, s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(float32(size)*.28), s.Background(bg), s.TextColor(fg)).Children(func() { icon(g, size*3/5) })
 }
 
 func number(n int64) string {

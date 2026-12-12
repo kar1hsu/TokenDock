@@ -49,53 +49,47 @@ func statusOf(src monitor.Source) (string, s.Color) {
 }
 
 func (v *view) sourcePage() {
-	v.header(sources, func() {
+	ui.Row().Style(row, s.Height(102), s.NoShrink(true)).Children(func() {
+		ui.Column().Style(grow, s.Gap(7)).Children(func() {
+			word("数据来源", 24, s.Semibold, ink)
+			word("选择要在本机统计的会话目录。", 13, s.Regular, muted)
+		})
 		ui.Dynamic(func() {
-			snap := v.live.Get()
-			if snap == nil {
+			d := v.live.Get()
+			if d == nil {
 				return
 			}
-			if !snap.HasSources() {
-				action("查看示例", eyeIcon, soft, v.sample).Style(s.TextColor(accent), s.Background(tint))
+			if !d.HasSources() {
+				action("查看示例", eyeIcon, soft, v.sample)
 			} else {
-				action("刷新记录", refreshIcon, soft, v.refresh)
-				action("查看用量", arrowIcon, strong, func() { v.navigate(overview) })
+				action("查看用量", arrowIcon, soft, func() { v.navigate(overview) })
 			}
 		})
 	})
-	ui.ScrollView().Style(s.Grow(1), s.Gap(18), s.Padding(0, 2, 24, 0)).Children(func() {
-		ui.Row().Style(row, s.Gap(18), s.Background(tint), s.Padding(22, 24), s.Radius(15), s.NoShrink(true)).Children(func() {
-			ui.Column().Style(grow, s.Gap(8)).Children(func() {
-				word("你的用量数据，只留在本机", 18, s.Semibold, ink)
-				ui.Text("无需登录，不上传数据，也不会修改 AI 工具。请先确认服务条款和组织政策允许你读取这些日志。").Style(s.FontSize(13), s.LineHeight(1.6), s.TextColor(muted))
-			})
-			privacyArt()
-		})
-		ui.Column().Style(surface, s.Padding(0, 21)).Children(func() {
-			for i, tool := range usage.Tools {
-				if i > 0 {
-					ui.Box().Style(line)
+	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 2, 22, 0)).Children(func() {
+		ui.Box().Style(line)
+		for _, t := range usage.Tools {
+			ui.Dynamic(func() {
+				if snap := v.live.Get(); snap != nil {
+					v.sourceRow(t, snap.Sources[t])
 				}
-				ui.Dynamic(func() {
-					snap := v.live.Get()
-					if snap == nil {
-						return
-					}
-					v.sourceRow(tool, snap.Sources[tool])
-				})
-			}
+			})
+			ui.Box().Style(line)
+		}
+		ui.Row().Style(s.MarginTop(24), s.Gap(14), s.Background(canvas), s.Radius(14), s.Padding(19, 21), s.NoShrink(true)).Children(func() {
+			ui.Box().Style(s.TextColor(bodyText), s.PaddingTop(1)).Children(func() { icon(lockIcon, 18) })
+			ui.Column().Style(grow, s.Gap(7)).Children(func() {
+				word("仅限本机", 14, s.Semibold, ink)
+				ui.Text("只读提取时间、模型、项目和用量，不保存对话正文。无需登录，不上传数据，也不修改 AI 工具。").Style(caption, s.LineHeight(1.55))
+				ui.Text("开启前请确认服务条款和组织政策允许。暂停会保留统计，清除会撤销授权并移除本地索引，原始日志保持不变。").Style(caption, s.LineHeight(1.55))
+			})
 		})
-		ui.Column().Style(s.Gap(6), s.Padding(0, 4)).Children(func() {
-			word("关于本地统计", 13, s.Semibold, ink)
-			ui.Text("开启后，TokenDock 只提取时间、模型、项目和用量等统计字段，不保存对话正文。暂停会保留已统计的数据，清除不会删除原始日志。").Style(caption, s.LineHeight(1.6))
-			ui.Text("“开启”使用上方默认路径。“选目录”仅授权所选的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6))
-		})
+		ui.Text("“开启”使用默认路径。“选目录”仅授权选中的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
 	})
 }
-
 func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
-	ui.Row().Style(row, s.Padding(20, 0), s.Gap(14), s.NoShrink(true)).Children(func() {
-		toolIcon(tool, 44)
+	ui.Row().Style(row, s.Padding(22, 2), s.Gap(18), s.NoShrink(true)).Children(func() {
+		toolIcon(tool, 35)
 		ui.Column().Style(grow, s.Gap(6)).Children(func() {
 			ui.Row().Style(row, s.Gap(10)).Children(func() {
 				word(tool.Name(), 15, s.Semibold, ink)
@@ -127,7 +121,7 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
 					v.choose(tool)
 				}
 			}).Label("为" + tool.Name() + "选择目录")
-			action("开启", plusIcon, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool}) }).Label("开启 " + tool.Name())
+			action("开启", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool}) }).Label("开启 " + tool.Name())
 			return
 		}
 		if v.confirm.Get() == tool {
@@ -136,7 +130,7 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
 				v.confirm.Set("")
 				v.reset()
 				v.submit(monitor.Command{Action: monitor.Clear, Tool: tool})
-			}).Style(s.Background(danger), s.Hover(s.Background(s.Hex("#982C42"))))
+			}).Style(s.Background(danger), s.TextColor(white), s.Hover(s.Background(s.Hex("#982C42"))))
 			return
 		}
 		action("清除", nil, quiet, func() { v.confirm.Set(tool) }).Label("清除 " + tool.Name())
@@ -145,24 +139,5 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
 		} else {
 			action("继续", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool, Folder: src.Folder}) }).Label("继续 " + tool.Name())
 		}
-	})
-}
-
-// An illustration, deliberately separate from usage charts and counters.
-func privacyArt() {
-	ui.Box().Style(s.Width(144), s.Height(74), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
-		for i, h := range []float32{17, 35, 25, 50, 34, 55, 64, 45, 30, 18} {
-			x := r.X + float32(i)*14
-			color := accent.Alpha(.14 + float32(i%4)*.055)
-			p.Fill(ui.Rect{X: x, Y: r.Y + 70 - h, W: 9, H: h}, color, 4)
-		}
-		p.Line(r.X+10, r.Y+7, r.X+10, r.Y+17, 2, turquoise)
-		p.Line(r.X+5, r.Y+12, r.X+15, r.Y+12, 2, turquoise)
-		p.Line(r.X+129, r.Y+21, r.X+129, r.Y+29, 2, accent)
-		p.Line(r.X+125, r.Y+25, r.X+133, r.Y+25, 2, accent)
-	}).Children(func() {
-		ui.Row().Style(centered, fill).Children(func() {
-			ui.Box().Style(centered, s.Width(52), s.Height(52), s.Radius(17), s.TextColor(white), ui.GradientFill(ui.LinearGradient{From: s.Hex("#717CF5"), To: primary, Angle: 135})).Children(func() { icon(shieldIcon, 32) })
-		})
 	})
 }

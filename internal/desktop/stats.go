@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,7 +11,9 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-var intervals = []usage.Interval{usage.Today, usage.Week, usage.Month}
+const livePeriod = 3
+
+var intervals = []usage.Interval{usage.Today, usage.Week, usage.Month, usage.Today}
 
 type choices struct {
 	models, projects   []string
@@ -64,93 +67,203 @@ func (v *view) filter(o choices) usage.Filter {
 	return f
 }
 
+func dateRange(t time.Time, day usage.Interval) string {
+	if day == usage.Today {
+		return t.Format("1月2日")
+	}
+	a := t.AddDate(0, 0, 1-int(day))
+	if a.Year() != t.Year() {
+		return a.Format("2006.01.02") + " – " + t.Format("2006.01.02")
+	}
+	return a.Format("1月2日") + " – " + t.Format("1月2日")
+}
+
+func (v *view) controls(mode *ui.Signal[measure], pref *ui.Signal[speedKind]) {
+	ui.Row().Style(row, s.Gap(10)).Children(func() {
+		ui.Row().Style(row, s.Background(field), s.Padding(3), s.Radius(10), s.Gap(1), s.NoShrink(true)).Label("时间范围").Children(func() {
+			for _, i := range []int{livePeriod, 0, 1, 2} {
+				label := []string{"今日", "近 7 天", "近 30 天", "实时"}[i]
+				selected := func() bool { return v.period.Get() == i }
+				b := ui.ButtonBase().Label(label).Style(s.Height(28), s.PaddingX(13), s.Radius(7), s.TextColor(muted), s.Hover(s.TextColor(ink)),
+					s.When(selected, s.Background(paper), lift, s.TextColor(ink))).OnClick(func() { mode.Set(totalView); pref.Set(automatic); v.period.Set(i) })
+				b.Children(func() { ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Medium)) })
+			}
+		})
+		open := ui.NewSignal(false)
+		filters := func() []string {
+			var names []string
+			if t := v.tool.Get(); t != "全部工具" {
+				names = append(names, t)
+			}
+			if m := v.model.Get(); m != "全部模型" {
+				names = append(names, m)
+			}
+			if n := v.project.Get(); n != "全部项目" {
+				names = append(names, n)
+			}
+			return names
+		}
+		ui.Row().Style(row, s.Gap(2)).Children(func() {
+			anchor := ui.ButtonBase().Label("筛选").Style(soft, s.Height(33), s.MaxWidth(168), s.When(open.Get, s.Background(field)),
+				s.When(func() bool { return len(filters()) > 0 }, s.Background(tint), s.TextColor(accent), s.BorderColor(flame.Alpha(.17)))).
+				OnClick(func() { open.Set(!open.Peek()) })
+			anchor.Children(func() {
+				icon(settingsIcon, 16)
+				ui.Text(func() string {
+					a := filters()
+					if len(a) == 0 {
+						return "筛选"
+					}
+					if len(a) > 1 {
+						return fmt.Sprintf("筛选 · %d", len(a))
+					}
+					return a[0]
+				}).Style(s.SingleLine(true), s.MinWidth(0))
+			})
+			ui.PopoverBase(anchor, open, func(panel ui.Element) {
+				panel.Style(popStyle, s.Width(276), s.Padding(16), s.Gap(12))
+				ui.Row().Style(row).Children(func() {
+					word("筛选", 14, s.Semibold, ink)
+					ui.Spacer()
+					action("全部重置", nil, quiet, v.reset).Style(s.Height(24), s.PaddingX(3), s.FontSize(12))
+				})
+				attr := s.Of(s.Height(33), s.Width(s.Fill), s.Background(field), s.Radius(8), s.BorderWidth(0), s.FontSize(13))
+				for _, part := range []struct {
+					title string
+					value *ui.Signal[string]
+					list  func() []string
+				}{
+					{"工具", v.tool, func() []string { return []string{"全部工具", "Codex", "Claude Code", "Antigravity"} }},
+					{"模型", v.model, func() []string { return options(v.current().Rows).models }},
+					{"项目", v.project, func() []string { return options(v.current().Rows).projects }},
+				} {
+					ui.Column().Style(s.Gap(6)).Children(func() {
+						word(part.title, 12, s.Medium, muted)
+						ui.Select(part.value, part.list).Label("筛选" + part.title).Style(attr)
+					})
+				}
+				action("完成筛选", nil, strong, func() { open.Set(false) }).Style(s.Width(s.Fill), s.MarginTop(2))
+			}, ui.Placement{Align: s.End, Offset: 7})
+			ui.Show(func() bool { return len(filters()) > 0 }, func() { iconAction("重置", closeIcon, v.reset).Style(s.Width(24)) })
+		})
+	})
+}
+
+func (v *view) report(d *monitor.Snapshot, f usage.Filter) (usage.Report, *usage.Rates) {
+	r := f.Report(d.Rows, d.Time)
+	if v.period.Get() != livePeriod {
+		return r, nil
+	}
+	recent := f.Rates(d.Recent, d.Now())
+	// A live window can cross midnight before the first record of today.
+	// Keep yesterday's active rows visible, without adding to today's totals.
+	for k := range recent.ByModel {
+		if _, ok := r.ByModel[k]; !ok {
+			r.ByModel[k] = usage.Counts{}
+		}
+	}
+	for k := range recent.ByProject {
+		if _, ok := r.ByProject[k]; !ok {
+			r.ByProject[k] = usage.Counts{}
+		}
+	}
+	return r, &recent
+}
+
 func (v *view) statsPage(page int) {
-	v.header(page, func() {
+	mode := ui.NewSignal(totalView)
+	pref := ui.NewSignal(automatic)
+	size := ui.Current().Size()
+	compact := func() bool { return size.Get().Height < 675 }
+	ui.Row().Style(row, s.NoShrink(true), s.Height(108), s.When(compact, s.Height(92))).Children(func() {
 		ui.Dynamic(func() {
-			snap := v.current()
-			if snap == nil {
+			d := v.current()
+			if d == nil {
 				return
 			}
-			text := "更新于 " + snap.Time.Format("15:04")
-			for _, t := range usage.Tools {
-				src := snap.Sources[t]
-				if src.Busy {
-					text = fmt.Sprintf("%s  %d / %d", t.Name(), src.Done, src.Total)
-					break
+			f := v.filter(options(d.Rows))
+			if page == overview && v.period.Get() == livePeriod {
+				rates := f.Rates(d.Recent, d.Now())
+				speedHeader(&rates, tracking(d, f.Tool), pref, false)
+				return
+			}
+			dates := dateRange(d.Time, f.Days)
+			report, rates := v.report(d, f)
+			if rates != nil {
+				dates = "近 60 秒速度与今日用量"
+			}
+			if page != overview {
+				label := fmt.Sprintf("%d 个模型", len(report.ByModel))
+				if page == projects {
+					label = fmt.Sprintf("%d 个项目", len(report.ByProject))
 				}
-			}
-			word(text, 12, s.Regular, muted)
-			if v.preview.Get() == nil {
-				iconAction("刷新", refreshIcon, v.refresh)
-			}
-		})
-		ui.Segmented(v.period, "今日", "近 7 天", "近 30 天").Label("时间范围")
-	})
-	ui.Row().Style(row, s.NoShrink(true), s.Gap(10), s.Height(33)).Children(func() {
-		mods := func() []string {
-			if cur := v.current(); cur != nil {
-				return options(cur.Rows).models
-			}
-			return []string{"全部模型"}
-		}
-		projs := func() []string {
-			if cur := v.current(); cur != nil {
-				return options(cur.Rows).projects
-			}
-			return []string{"全部项目"}
-		}
-		attr := s.Of(s.Height(32), s.FontSize(12), s.Radius(8), s.Background(paper), s.BorderWidth(1), s.BorderColor(faint))
-		ui.Select(v.tool, []string{"全部工具", "Codex", "Claude Code", "Antigravity"}).Label("筛选工具").Style(attr, s.Width(140))
-		ui.Select(v.model, mods).Label("筛选模型").Style(attr, s.Width(174))
-		ui.Select(v.project, projs).Label("筛选项目").Style(attr, s.Width(162))
-		ui.Show(func() bool {
-			return v.model.Get() != "全部模型" || v.tool.Get() != "全部工具" || v.project.Get() != "全部项目"
-		}, func() {
-			action("重置", nil, quiet, v.reset).Style(s.TextColor(accent))
-		})
-		ui.Spacer()
-		if page == projects {
-			ui.Dynamic(func() {
-				if d := v.current(); d != nil && len(d.Aliases) > 0 {
+				ui.Column().Style(grow, s.Gap(7)).Children(func() {
+					word(sections[page], 24, s.Semibold, ink)
+					word(label+"     ·     "+dates, 12, s.Regular, muted)
+				})
+				if page == projects && len(d.Aliases) > 0 {
 					action("项目别名", editIcon, soft, func() { v.editing.Set("pick") })
 				}
-			})
-		}
-	})
-	ui.Box().Style(s.Height(18), s.NoShrink(true))
-	ui.ScrollView().Style(s.Grow(1), s.Padding(0, 2, 22, 0), s.Gap(16)).Children(func() {
-		ui.Dynamic(func() {
-			snap := v.current()
-			if snap == nil {
-				ui.Text("正在打开本地索引…").Style(caption)
 				return
 			}
-			if page == projects && v.editing.Get() != "" {
-				v.aliasEditor(snap)
-				return
+			m := mode.Get()
+			value := number(m.value(report.Counts))
+			if len(report.ByTool) == 0 {
+				value = "—"
+			} else if m == readView {
+				value = breakdown(report.Read, report.Missing&usage.NoRead != 0, number)
 			}
-			o := options(snap.Rows)
-			f := v.filter(o)
-			r := f.Report(snap.Rows, snap.Time)
-			if len(r.ByTool) == 0 {
-				v.empty(snap)
-				return
-			}
-			if msg := coverage(snap, r, f.Tool); msg != "" {
-				ui.Row().Style(row, s.Padding(9, 13), s.Background(warning.Alpha(.09)), s.Radius(8), s.NoShrink(true)).Children(func() {
-					dot(warning, 6)
-					word(msg, 12, s.Medium, warning).Style(grow)
-					action("查看来源", nil, quiet, func() { v.navigate(sources) }).Style(s.TextColor(warning), s.Height(22))
+			ui.Column().Style(grow, s.Gap(4)).Children(func() {
+				ui.Row().Style(row, s.Gap(9)).Children(func() {
+					word(m.title(), 14, s.Medium, bodyText)
+					if m == totalView {
+						ui.Box().Style(s.TextColor(axis)).Tooltip("输入与输出之和，包含缓存读取和推理用量").Children(func() { icon(infoIcon, 14) })
+					} else {
+						action("返回总量", nil, quiet, func() { mode.Set(totalView) }).Style(s.Height(19), s.FontSize(11), s.TextColor(m.color()))
+					}
+					ui.Box().Style(s.Width(1), s.Height(12), s.Background(edge), s.MarginX(3))
+					word(dates, 12, s.Regular, muted)
 				})
-			}
-			metrics(r)
-			if page == overview {
-				trend(r, f.Days, snap.Time)
-				v.toolsTable(snap, r)
-			} else {
-				v.rankings(page, r, o)
-			}
+				word(value, 38, s.Semibold, ink).Style(s.LetterSpacing(-1.6), s.When(compact, s.FontSize(33))).Tooltip(value + " tokens")
+			})
 		})
+		v.controls(mode, pref)
+	})
+	ui.Dynamic(func() {
+		d := v.current()
+		if d == nil {
+			ui.Text("正在打开本地索引…").Style(caption)
+			return
+		}
+		if page == projects && v.editing.Get() != "" {
+			ui.ScrollView().Style(grow, s.MinHeight(0)).Children(func() { v.aliasEditor(d) })
+			return
+		}
+		o := options(d.Rows)
+		f := v.filter(o)
+		r, rates := v.report(d, f)
+		if len(r.ByTool) == 0 && (rates == nil || !hasRates(rates, consumption) || page != overview && rates.Current().Responses == 0) {
+			v.empty(d)
+			return
+		}
+		if page != overview {
+			v.rankings(page, r, o, rates, d, f)
+			return
+		}
+		m := mode.Get()
+		ui.Row().Style(s.Grow(1), s.MinHeight(140), s.Gap(30), s.When(compact, s.Gap(22))).Children(func() {
+			ui.Column().Style(equal, s.Height(s.Fill)).Children(func() {
+				if rates != nil {
+					speedTrend(rates, pref.Get(), r, d)
+				} else {
+					trend(r, f.Days, d.Time, m)
+				}
+			})
+			v.metrics(r, mode, rates != nil)
+		})
+		ui.Box().Style(s.Height(26), s.When(compact, s.Height(16)), s.NoShrink(true))
+		ui.Box().Style(line)
+		v.toolsTable(d, r, f, compact, rates)
 	})
 }
 
@@ -186,7 +299,7 @@ func (v *view) empty(snap *monitor.Snapshot) {
 			title, body = "正在读取本地日志", "首次导入可能需要一些时间，可以关闭窗口让应用继续统计。"
 		}
 	}
-	ui.Column().Style(surface, centered, s.Gap(15), s.Padding(24), s.Height(317)).Children(func() {
+	ui.Column().Style(centered, s.Gap(15), s.Padding(24), s.Height(317)).Children(func() {
 		ui.Box().Style(centered, s.Width(48), s.Height(48), s.Radius(13), s.Background(tint), s.TextColor(accent)).Children(func() { icon(chartIcon, 24) })
 		word(title, 17, s.Semibold, ink)
 		ui.Text(body).Style(caption)
@@ -216,152 +329,147 @@ func breakdown(n int64, missing bool, format func(int64) string) string {
 	return format(n)
 }
 
-func metrics(r usage.Report) {
-	type metric struct {
-		label, value, detail, hint string
-	}
-	items := []metric{
-		{"Token 总量", short(r.Total()), "输入与输出合计", number(r.Total()) + " tokens，包含缓存读取"},
-		{"输入", short(r.Input), "缓存写入  " + breakdown(r.Write, r.Missing&usage.NoWrite != 0, short), "输入 " + number(r.Input) + " tokens，部分客户端未提供缓存写入明细"},
-		{"输出", short(r.Output), "其中推理  " + breakdown(r.Reason, r.Missing&usage.NoReason != 0, short), "输出 " + number(r.Output) + " tokens，部分客户端未提供推理明细"},
-		{"缓存命中率", cacheRate(r.Counts), "缓存读取  " + breakdown(r.Read, r.Missing&usage.NoRead != 0, short), "缓存读取量 ÷ 输入量，缺少明细时不计算比例"},
-	}
-	ui.Row().Style(s.Gap(12), s.NoShrink(true)).Children(func() {
-		for i, m := range items {
-			color := ink
-			if i == 0 {
-				color = accent
+func (v *view) metrics(r usage.Report, mode *ui.Signal[measure], live bool) {
+	size := ui.Current().Size()
+	compact := func() bool { return size.Get().Height < 675 }
+	ui.Column().Style(s.Width(276), s.When(func() bool { return size.Get().Width < 950 }, s.Width(245)),
+		s.Height(s.Fill), s.Padding(5), s.Radius(16), s.Background(canvas), s.NoShrink(true)).Children(func() {
+		for i, stat := range []struct {
+			key                       measure
+			label, value, detail, tip string
+			ic                        *ui.SVG
+		}{
+			{inputView, "输入", short(r.Input), "缓存写入  " + breakdown(r.Write, r.Missing&usage.NoWrite != 0, short), "输入 " + number(r.Input), inIcon},
+			{outputView, "输出", short(r.Output), "其中推理  " + breakdown(r.Reason, r.Missing&usage.NoReason != 0, short), "输出 " + number(r.Output), outIcon},
+			{readView, "缓存命中率", cacheRate(r.Counts), "缓存读取  " + breakdown(r.Read, r.Missing&usage.NoRead != 0, short), "缓存读取量 ÷ 输入量，缺少明细时不计算比例", cacheIcon},
+		} {
+			if i > 0 {
+				ui.Box().Style(line, s.MarginX(15))
 			}
-			ui.Column().Tooltip(m.hint).Style(surface, equal, s.NoShrink(false), s.Padding(16, 17), s.Gap(6)).Children(func() {
-				word(m.label, 12, s.Medium, muted)
-				word(m.value, 27, s.Bold, color).Style(s.LetterSpacing(-.65))
-				word(m.detail, 11, s.Regular, muted)
+			on := func() bool { return !live && mode.Get() == stat.key }
+			b := ui.ButtonBase().Style(equal, s.MinHeight(0), s.Align(s.Center), s.Justify(s.Start), s.PaddingX(15), s.Gap(13), s.Radius(12),
+				s.Hover(s.Background(ink.Alpha(.04))), s.When(on, s.Background(stat.key.color().Alpha(.09)))).
+				Label("查看" + stat.key.title() + "趋势").Tooltip(stat.tip + " · 点击切换趋势图").
+				OnClick(func() {
+					if live {
+						v.period.Set(0)
+						mode.Set(stat.key)
+					} else if mode.Peek() == stat.key {
+						mode.Set(totalView)
+					} else {
+						mode.Set(stat.key)
+					}
+				})
+			b.Children(func() {
+				ui.Column().Style(grow, s.Gap(4)).Children(func() {
+					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Children(func() {
+						icon(stat.ic, 14)
+						label := stat.label
+						if live && stat.key != readView {
+							label = "今日" + label
+						}
+						word(label, 12, s.Medium, bodyText)
+					})
+					ui.Row().Style(row, s.Gap(8)).Children(func() {
+						word(stat.value, 22, s.Semibold, ink).Style(s.LetterSpacing(-.65), s.When(compact, s.FontSize(19)))
+					})
+					word(stat.detail, 11, s.Regular, muted)
+				})
+				if stat.key == readView {
+					cacheRing(r.Counts, stat.key.color(), compact)
+				} else {
+					sparkline(r, stat.key)
+				}
 			})
 		}
 	})
 }
 
-func (v *view) toolsTable(snap *monitor.Snapshot, r usage.Report) {
-	ui.Column().Style(surface, s.Padding(17, 20, 10, 20)).Children(func() {
-		ui.Row().Style(row, s.PaddingBottom(9)).Children(func() {
-			ui.Text("工具分布").Style(section)
+func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, compact func() bool, rates *usage.Rates) {
+	ui.Column().Style(s.NoShrink(true), s.Padding(21, 0, 22, 0), s.When(compact, s.Padding(14, 0, 13, 0))).Children(func() {
+		ui.Row().Style(row, s.Height(26), s.MarginBottom(12), s.When(compact, s.MarginBottom(7))).Children(func() {
+			if rates != nil {
+				ui.Text("工具明细").Style(section)
+				ui.Box().Style(s.Width(1), s.Height(12), s.Background(edge), s.MarginX(5))
+				word("今日用量", 12, s.Regular, muted)
+				word(number(r.Total()), 13, s.Semibold, bodyText).Style(num)
+			} else {
+				ui.Text("工具分布").Style(section)
+			}
 			ui.Spacer()
-			word("点击工具可筛选", 11, s.Regular, muted)
+			if msg := coverage(d, r, f.Tool); msg != "" {
+				a := ui.ButtonBase().Label("查看来源").Tooltip(msg).Style(row, s.Gap(6), s.Radius(6), s.PaddingX(5), s.Height(26),
+					s.Hover(s.Background(field)), s.TextColor(muted)).OnClick(func() { v.navigate(sources) })
+				a.Children(func() { dot(amber, 6); word(compactNote(d, r, f.Tool), 12, s.Regular, muted); icon(chevron, 12) })
+			}
 		})
-		for _, tool := range usage.Tools {
-			src := snap.Sources[tool]
-			count, ok := r.ByTool[tool]
-			if v.tool.Get() != "全部工具" && v.tool.Get() != tool.Name() {
+		tableHeader("工具", rates != nil)
+		for _, t := range usage.Tools {
+			c, ok := r.ByTool[t]
+			src := d.Sources[t]
+			if f.Tool != "" && t != f.Tool {
 				continue
 			}
-			name := tool.Name()
-			b := ui.ButtonBase().Label("查看 "+name).Style(s.Height(47), s.PaddingX(4), s.Gap(10), s.Justify(s.Start), s.Align(s.Center),
-				s.Radius(8), s.Hover(s.Background(subtle))).OnClick(func() {
+			b := ui.ButtonBase().Label("查看 "+t.Name()).Style(tableStyle, s.Height(55), s.When(compact, s.Height(46))).OnClick(func() {
 				if !src.Authorized {
 					v.navigate(sources)
 					return
 				}
-				if v.tool.Peek() == name {
+				if v.tool.Peek() == t.Name() {
 					v.tool.Set("全部工具")
 				} else {
-					v.tool.Set(name)
+					v.tool.Set(t.Name())
 				}
 			})
 			b.Children(func() {
-				toolIcon(tool, 30)
-				word(name, 13, s.Semibold, ink).Style(s.Width(112))
-				if !ok {
-					ui.Spacer()
-					txt := "暂无记录"
-					if !src.Authorized || src.Missing || src.Failed {
-						txt, _ = statusOf(src)
-					}
-					word(txt, 12, s.Regular, muted)
-					return
+				ui.Row().Style(row, equal, s.Gap(10)).Children(func() { toolIcon(t, 26); word(t.Name(), 14, s.Medium, ink) })
+				var speed *usage.Rate
+				if rates != nil {
+					cur := rates.ByTool[t]
+					speed = &cur
 				}
-				_, color, _ := identity(tool)
-				progress(count.Total(), r.Total(), color)
-				word(percent(count.Total(), r.Total()), 12, s.Medium, muted).Style(s.Width(65), s.TextAlign(s.End))
-				word(number(count.Total()), 13, s.Semibold, ink).Style(s.Width(128), s.TextAlign(s.End)).Tooltip(number(count.Total()))
-			})
-		}
-	})
-}
-
-func progress(value, total int64, color s.Color) {
-	ui.Box().Style(equal, s.Height(7), s.Radius(4), s.Background(subtle)).Draw(func(p *ui.Painter, r ui.Rect) {
-		if value <= 0 || total <= 0 {
-			return
-		}
-		r.W = max(3, r.W*float32(float64(value)/float64(total)))
-		p.Fill(r, color, 4)
-	})
-}
-
-func (v *view) rankings(page int, r usage.Report, o choices) {
-	type item struct {
-		name  string
-		count usage.Counts
-	}
-	items := []item{}
-	label := "模型"
-	if page == models {
-		for name, c := range r.ByModel {
-			items = append(items, item{name, c})
-		}
-	} else {
-		label = "项目"
-		for project, c := range r.ByProject {
-			items = append(items, item{o.nameByID[project.ID], c})
-		}
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].count.Total() == items[j].count.Total() {
-			return items[i].name < items[j].name
-		}
-		return items[i].count.Total() > items[j].count.Total()
-	})
-	ui.Column().Style(surface, s.Padding(16, 18, 12, 18), s.Gap(3)).Children(func() {
-		ui.Row().Style(row, s.Padding(0, 6, 10, 6)).Children(func() {
-			word(fmt.Sprintf("%s用量  ·  %d", label, len(items)), 14, s.Semibold, ink).Style(equal)
-			for _, s1 := range []string{"输入", "输出", "缓存命中率", "Token 总量"} {
-				word(s1, 12, s.Medium, muted).Style(s.Width(93), s.TextAlign(s.End))
-			}
-		})
-		ui.Box().Style(line)
-		for _, item := range items {
-			c := item.count
-			b := ui.ButtonBase().Label("筛选 "+item.name).Style(row, s.Height(49), s.PaddingX(6), s.Radius(8), s.Hover(s.Background(subtle))).OnClick(func() {
-				if page == projects {
-					v.project.Set(item.name)
+				if ok || speed != nil && speed.Responses > 0 {
+					tableCounts(c, r.Total(), toolColor(t), speed, tracking(d, t))
 				} else {
-					v.model.Set(item.name)
-				}
-				v.navigate(overview)
-			})
-			b.Children(func() {
-				ui.Column().Style(equal, s.Gap(5)).Children(func() {
-					word(item.name, 13, s.Medium, ink).Tooltip(item.name)
-					ui.Row().Style(s.Align(s.Center)).Children(func() { progress(c.Total(), r.Total(), accent) })
-				})
-				for i, n := range []int64{c.Input, c.Output, c.Read, c.Total()} {
-					txt, col, hint := short(n), muted, number(n)
-					if i == 2 {
-						txt = cacheRate(c)
-						hint = "缓存读取  " + breakdown(c.Read, c.Missing&usage.NoRead != 0, number)
+					status := "暂无记录"
+					if !src.Authorized || src.Missing || src.Failed || !src.Enabled {
+						status, _ = statusOf(src)
 					}
-					if i == 3 {
-						col = ink
-					}
-					word(txt, 13, s.Medium, col).Style(s.Width(93), s.TextAlign(s.End)).Tooltip(hint)
+					emptyCells(status)
 				}
+				icon(chevron, 13)
 			})
 		}
 	})
+}
+
+func compactNote(snap *monitor.Snapshot, r usage.Report, f usage.Tool) string {
+	for _, t := range usage.Tools {
+		if f != "" && t != f {
+			continue
+		}
+		src := snap.Sources[t]
+		if !src.Authorized {
+			continue
+		}
+		if src.Busy {
+			return t.Name() + " 正在导入"
+		}
+		if !src.Enabled {
+			return t.Name() + " 已暂停"
+		}
+		if src.Missing || src.Failed || src.Skipped > 0 || src.Issues > 0 || src.LastEvent == 0 {
+			return t.Name() + " 数据不完整"
+		}
+	}
+	if r.Partial {
+		return "部分输出待确认"
+	}
+	return "部分数据"
 }
 
 func (v *view) aliasEditor(snap *monitor.Snapshot) {
-	ui.Column().Style(surface, s.Padding(18, 22), s.Gap(12)).Children(func() {
+	ui.Column().Style(s.Padding(8, 2, 24, 2), s.Gap(12)).Children(func() {
 		ui.Row().Style(row).Children(func() {
 			ui.Text("项目别名").Style(section)
 			ui.Spacer()
