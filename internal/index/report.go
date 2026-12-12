@@ -13,33 +13,39 @@ import (
 
 // Choose one copy before grouping by session, turn or local date. Replayed
 // rollouts, compressed archives and legacy snapshots must agree in every view.
+// When copies tie, keep the one with an identified question and its clock.
 const samples = `WITH eligible AS (
-    SELECT e.*,ROW_NUMBER() OVER (PARTITION BY tool,event_id
-       ORDER BY rank DESC, at DESC, output DESC, file_id) AS winner
-    FROM events e WHERE /* changed usage */ (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
+    SELECT e.*,t.session_id,t.started,t.finished,t.duration,
+       ROW_NUMBER() OVER (PARTITION BY e.tool,e.event_id ORDER BY e.rank DESC,e.at DESC,e.output DESC,
+         (t.turn_id<>t.session_id) DESC,(t.finished>0) DESC,(t.started>0) DESC,e.file_id) AS winner
+    FROM events e
+    LEFT JOIN turn_info t ON (t.tool,t.file_id,t.turn_id)=(e.tool,e.file_id,e.turn_id)
+    WHERE /* changed usage */ (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
        WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id))
 ), messages AS (
-    SELECT m.*,ROW_NUMBER() OVER (PARTITION BY tool,message_id ORDER BY at DESC,
-        (project_id<>'') DESC,(model<>'') DESC,file_id) AS winner
-    FROM message_times m /* changed messages */
+    SELECT m.*,t.session_id,t.started,t.finished,t.duration,
+       ROW_NUMBER() OVER (PARTITION BY m.tool,m.message_id ORDER BY m.at DESC,
+        (t.turn_id<>t.session_id) DESC,(t.finished>0) DESC,(t.started>0) DESC,
+        (m.project_id<>'') DESC,(m.model<>'') DESC,m.file_id) AS winner
+    FROM message_times m
+    LEFT JOIN turn_info t ON (t.tool,t.file_id,t.turn_id)=(m.tool,m.file_id,m.turn_id)
+    /* changed messages */
 )
 SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
        e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0,
-       s.enabled,COALESCE(t.session_id,''),e.turn_id,COALESCE(t.started,0),COALESCE(t.finished,0),COALESCE(t.duration,0)
+       s.enabled,COALESCE(e.session_id,''),e.turn_id,COALESCE(e.started,0),COALESCE(e.finished,0),COALESCE(e.duration,0)
 FROM eligible e
 JOIN sources s ON s.tool=e.tool
 LEFT JOIN aliases a ON a.id=e.project_id
-LEFT JOIN turn_info t ON (t.tool,t.file_id,t.turn_id)=(e.tool,e.file_id,e.turn_id)
 LEFT JOIN generation_times g ON (g.tool,g.file_id,g.event_id)=(e.tool,e.file_id,e.event_id)
     AND NOT EXISTS(SELECT 1 FROM message_times m WHERE m.turn_id=e.turn_id AND m.turn_id<>'')
 WHERE e.winner=1
 UNION ALL
 SELECT m.at,m.tool,m.model,m.project_id,m.project_name,COALESCE(a.title,''),
        0,0,0,0,0,0,0,m.elapsed_ms,m.content_tokens,
-       s.enabled,COALESCE(t.session_id,''),m.turn_id,COALESCE(t.started,0),COALESCE(t.finished,0),COALESCE(t.duration,0)
+       s.enabled,COALESCE(m.session_id,''),m.turn_id,COALESCE(m.started,0),COALESCE(m.finished,0),COALESCE(m.duration,0)
 FROM messages m
 JOIN sources s ON s.tool=m.tool AND s.enabled=1
-LEFT JOIN turn_info t ON (t.tool,t.file_id,t.turn_id)=(m.tool,m.file_id,m.turn_id)
 LEFT JOIN aliases a ON a.id=m.project_id
 WHERE m.winner=1 ORDER BY 1`
 

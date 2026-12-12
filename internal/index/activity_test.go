@@ -3,6 +3,7 @@ package index
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -157,4 +158,32 @@ func TestClaudeSubmissionsAndGravityInputs(t *testing.T) {
 		}
 	}
 	check(t, inspect.Err())
+}
+func TestDuplicateStepPrefersKnownQuestion(t *testing.T) {
+	ctx := t.Context()
+	store, home := setup(t)
+	check(t, store.Enable(ctx, usage.Gravity, ""))
+	dir := ".gemini/antigravity-cli/brain/same/.system_generated/logs/"
+	short, full := dir+"transcript.jsonl", dir+"transcript_full.jsonl"
+	// Force the copy without the user-input step to sort first by file key.
+	key := func(path string) string { return usage.Digest(store.salt, filepath.Join(home, path)) }
+	if key(short) > key(full) {
+		short, full = full, short
+	}
+	input := `{"type":"USER_INPUT","step_index":0,"timestamp":"2026-12-12T03:59:10Z"}` + "\n"
+	event := `{"type":"PLANNER_RESPONSE","status":"DONE","step_index":1,"created_at":"2026-12-12T03:59:20Z","input_tokens":45,"output_tokens":55}` + "\n"
+	save(t, home, short, event)
+	scan(t, store, usage.Gravity)
+	start, err := store.Reports(ctx, now)
+	check(t, err)
+	if start.Activity.Total.Unassigned != 1 || start.Activity.Total.Total() != 100 {
+		t.Fatal("should first be unassigned")
+	}
+	save(t, home, full, input+event)
+	scan(t, store, usage.Gravity)
+	next, err := store.Reports(ctx, now)
+	check(t, err)
+	if next.Activity.Total.Total() != 100 || next.Activity.Total.Questions != 1 || next.Activity.Total.Unassigned != 0 || next.Activity.Resolve(usage.Focus{}).Total() != 100 {
+		t.Fatal("lost the known question or double-counted a copy", next.Activity.Total)
+	}
 }

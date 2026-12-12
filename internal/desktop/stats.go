@@ -88,14 +88,14 @@ func dateRange(t time.Time, day usage.Interval) string {
 	return a.Format("1月2日") + " – " + t.Format("1月2日")
 }
 
-func (v *view) controls(mode *ui.Signal[measure], pref *ui.Signal[speedKind]) {
+func (v *view) controls(mode *ui.Signal[measure]) {
 	ui.Row().Style(row, s.Gap(10)).Children(func() {
 		ui.Row().Style(row, s.Background(field), s.Padding(3), s.Radius(10), s.Gap(1), s.NoShrink(true)).Label("时间范围").Children(func() {
 			for _, i := range []int{livePeriod, 0, 1, 2} {
 				label := []string{"今日", "近 7 天", "近 30 天", "实时"}[i]
 				selected := func() bool { return v.period.Get() == i }
 				b := ui.ButtonBase().Label(label).Style(s.Height(28), s.PaddingX(13), s.Radius(7), s.TextColor(muted), s.Hover(s.TextColor(ink)),
-					s.When(selected, s.Background(paper), lift, s.TextColor(ink))).OnClick(func() { mode.Set(totalView); pref.Set(automatic); v.period.Set(i) })
+					s.When(selected, s.Background(paper), lift, s.TextColor(ink))).OnClick(func() { mode.Set(totalView); v.period.Set(i) })
 				b.Children(func() { ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Medium)) })
 			}
 		})
@@ -202,6 +202,27 @@ func (v *view) statsPage(page int) {
 	data := ui.NewMemo(v.report)
 	mode := ui.NewSignal(totalView)
 	pref := ui.NewSignal(automatic)
+	// Choose the initial metric once for this filter. A new timed message
+	// can fill a gap without taking over a consumption chart mid-read.
+	if page == trends {
+		type chartContext struct {
+			filter    usage.Filter
+			available bool
+		}
+		ui.Watch(func() chartContext {
+			state := data.Get()
+			if state == nil || state.rates == nil {
+				return chartContext{}
+			}
+			return chartContext{state.filter, anySpeeds(state.rates)}
+		}, func(k, prev chartContext) {
+			if !k.available {
+				pref.Set(automatic)
+				return
+			}
+			pref.Set(chartSpeed(data.Peek().rates, automatic))
+		})
+	}
 	size := ui.Current().Size()
 	compact := func() bool { return size.Get().Height < 675 }
 	ui.Row().Style(row, s.NoShrink(true), s.Height(108), s.When(compact, s.Height(92))).Children(func() {
@@ -254,7 +275,7 @@ func (v *view) statsPage(page int) {
 				word(value, 38, s.Semibold, ink).Style(s.LetterSpacing(-1.6), s.When(compact, s.FontSize(33))).Tooltip(value + " tokens")
 			})
 		})
-		v.controls(mode, pref)
+		v.controls(mode)
 	})
 	if page != trends {
 		v.rankings(page, data)

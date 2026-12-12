@@ -2,14 +2,15 @@
 
 2026-12-12 · 已采用 MyGo Native UI · [实现和验证状态](../README.md)
 
-**MyGo Native UI + Go + SQLite。** 首版面向 Windows 和 macOS，按工具、模型、代码项目和日期汇总 Codex、Claude Code、Google Antigravity 已经写在本机的 Token 用量。只处理用户明确授权且适用条款允许使用的数据。
+**MyGo Native UI + Go + SQLite。** 面向 Windows 和 macOS。以工具、会话和单次问答为主键，归集 Codex、Claude Code、Google Antigravity 已经写在本机的 Token 用量，另提供按模型、项目和日期查看的趋势。只处理用户明确授权且适用条款允许使用的数据。
 
 ## 用户能看到什么
 
 | 入口 | 展示的信息 |
 | --- | --- |
-| 菜单栏或托盘 | macOS 紧凑双行显示，上行 `≈86 tok/s`，下行 `381K tok/min`。只有一种速度时分行显示数字和单位。空闲或关闭读数时只保留图标。Windows 通知区域使用图标和悬停提示。点击打开速度、各工具今日用量和来源状态。 |
-| 速度与用量详情 | [近 60 秒的两种速度](usage-sources.md#速度口径)和近 15 分钟趋势，另有今日、近 7 天和近 30 天用量。可以按工具、模型和项目筛选。 |
+| 菜单栏或托盘 | 默认跟随最近一次问答。macOS 双行显示生成、消耗速度，缺问答耗时则显示实际用量并标明 `tok`。Windows 使用图标和悬停提示。浮窗可切单次问答、当前会话和全局。 |
+| 总览 | 左侧会话列表与右侧按问明细共享选择。相邻问答按序号比较[两种速度和用量](usage-sources.md#速度口径)。仅持久化显示范围。 |
+| 趋势、模型和项目 | 固定到本地整分钟的 15 个点，当前分钟单独标明。另有今日、近 7 天和近 30 天用量，支持按工具、模型和项目筛选。 |
 | 数据来源 | 用户可以启用、暂停或清除单个来源。导入历史时显示进度，已计入的部分可先查看。没有可靠记录时说明原因，只有明确记录为零才显示零。 |
 
 交互参考 [AgentPulse 的用量中心](https://github.com/AtoposAC/AgentPulse)、[TokenDock-MacOS 的菜单栏卡片](https://github.com/tyeom/TokenDock-MacOS) 和 [TokenDock 的 Windows 小组件](https://github.com/tyeom/TokenDock)。macOS 双行读数参考 [Stats 的速度组件](https://github.com/exelban/stats/blob/d3677f1abfeaf809d52c70f31d337f8161b9eaa1/Kit/Widgets/Speed.swift)。应用不安装 Hook、不读取登录凭据、不主动查询套餐。
@@ -32,9 +33,9 @@
 | 层次 | 选择与边界 |
 | --- | --- |
 | 运行与构建 | 以 [MyGo v1.0.0-beta.11](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.11) 为基线，库和 CLI 固定同版。[该版模块](https://github.com/egoist/mygo/blob/v1.0.0-beta.11/go.mod)要求 Go 1.27.3 起。采用纯 Go 构建和 [`mygo_nowebview`](https://mygo.run/docs/ui/windows)，排除 WebView 加载代码。 |
-| 桌面界面 | 使用 [MyGo 托盘](https://mygo.run/docs/menus)、浮窗、`ui/chart` 刻度与原生绘图。用 18 pt 高的透明模板绘制 macOS 菜单栏读数，由系统着色，双速宽 52 pt、单速宽 32 pt，另加系统间距。界面接收历史汇总和最近 15 分钟的用量与计时样本，不接收原始日志。关闭面板后继续本地统计，退出应用则停止全部采集。 |
+| 桌面界面 | 使用 [MyGo 托盘](https://mygo.run/docs/menus)、浮窗、`ui/chart` 刻度与原生绘图。用 18 pt 高的透明模板绘制 macOS 菜单栏读数，由系统着色，双速宽 52 pt、单速宽 32 pt，另加系统间距。界面接收会话及问答汇总、历史分桶和分钟趋势样本。虚拟列表按本机加盐标识维护行，刷新数据时保留滚动容器。关闭面板后继续本地统计，退出应用则停止全部采集。 |
 | 增量读取 | [MyGo 文件监听](https://mygo.run/docs/native#watching-files)仅提示哪些位置可能变化。Go 后台任务处理日志追加、轮换、补扫和 [Zstandard 流式解压](https://pkg.go.dev/github.com/klauspost/compress/zstd)。限定并发，避免占用界面线程。 |
-| 本地存储 | Go 标准库 `database/sql` 配合 [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)。单写入队列，在同一事务内更新用量记录与读取进度。保留可重新聚合的数值，避免每次打开面板重读历史。 |
+| 本地存储 | Go 标准库 `database/sql` 配合 [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)。单写入队列，在同一事务内更新用量记录与读取进度。记录问答起止与回复耗时，临时表跟踪变更的问答。追加时只重读受影响问答的去重结果，别名、授权、文件移除、日期或时区变化时重新汇总。 |
 | 独立性 | 把来源解析、去重、统计和查询写成独立 Go 包。MyGo 只负责桌面交互和文件变化通知。新增工具只扩展读取与映射规则，不需要改总量计算。 |
 
 ## 零注入与账号边界

@@ -211,3 +211,73 @@ func TestUntimedQuestionDoesNotBorrowRates(t *testing.T) {
 		t.Fatal("selection survived revocation")
 	}
 }
+func TestCompareWholeAnswers(t *testing.T) {
+	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
+	v := newView()
+	v.apply(d)
+	main := ui.NewTester(v.main, 1040, 712)
+	tap(t, main, "逐问生成速度")
+	if !main.HasText("生成速度 · tok/s") || !main.HasText("对比第 100 问") || main.HasText("本分钟") {
+		t.Fatal("wrong axis", main.Texts())
+	}
+	snapshot(t, "comparison", main.Image())
+	main.SetScale(2)
+	snapshot(t, "comparison@2x", main.Image())
+	main.SetScale(1)
+	tap(t, main, "上一组")
+	tap(t, main, "对比第 89 问")
+	if v.focus.Peek().Turn != d.Activity.Sessions[0].Answers[11].ID || !main.HasText("Orbit API · 第 89 问") {
+		t.Fatal("bar failed to pin answer", main.Texts())
+	}
+	tap(t, main, "逐问消耗速度")
+	if !main.HasText("消耗速度 · tok/min") || !main.HasText("对比第 89 问") {
+		t.Fatal("lost selection")
+	}
+	tap(t, main, "逐问用量")
+	tap(t, main, "下一组")
+	if !main.HasText("Token 总量 · tok") || !main.HasText("对比第 100 问") {
+		t.Fatal("wrong page")
+	}
+	tap(t, main, "逐问列表")
+	if r, ok := main.Find(answerLabel(d.Activity.Sessions[0].Answers[11])); !ok || r.Y >= 712 {
+		t.Fatal("pinned answer out of sight", r)
+	}
+	tap(t, main, "回到最新")
+	tap(t, main, "逐问消耗速度")
+	snapshot(t, "compare-consumption", main.Image())
+	if len(main.Untracked()) > 0 {
+		t.Fatalf("untracked %v", main.Untracked())
+	}
+}
+func TestCostOnlyAnswerAndCompactWindow(t *testing.T) {
+	d := demo(time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local))
+	v := newView()
+	v.apply(d)
+	picked := d.Activity.Sessions[1]
+	if picked.Tool != usage.Claude {
+		t.Fatal("expected sample with a known turn clock")
+	}
+	v.focus.Set(usage.Focus{Session: picked.ID, Turn: picked.Answers[0].ID})
+	main := ui.NewTesterWith(v.main, 880, 610, ui.TesterOptions{Dark: true})
+	main.SetTitleBar(ui.TitleBar{Height: 56, Right: 138, Bottom: 56})
+	main.Frame()
+	menu, tip := scopedTrayText(d, v.focus.Peek())
+	if menu.generated != "" || menu.consumed == "" || menu.tokens || strings.Contains(tip, "tok/s") || !main.HasText("未计时") {
+		t.Fatal("borrowed generation from a different session", menu, tip)
+	}
+	if title, ok := main.Find("更多选项"); !ok || title.X+title.W > 880-138 {
+		t.Fatal("window controls overlap", title)
+	}
+	if use, _ := main.Find("消耗速度"); use.X > 485 {
+		t.Fatal("consumption should be primary", use)
+	}
+	snapshot(t, "answer-untimed", main.Image())
+	tap(t, main, "逐问生成速度")
+	snapshot(t, "comparison-untimed", main.Image())
+	tap(t, main, "对比第 98 问")
+	if v.focus.Peek().Turn != picked.Answers[1].ID {
+		t.Fatal("untimed answer not selectable")
+	}
+	tap(t, main, "全局")
+	snapshot(t, "global-compact", main.Image())
+}

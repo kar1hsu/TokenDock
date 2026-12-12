@@ -77,7 +77,11 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 	} else if x.Responses > 0 {
 		menu.consumed = totalText(x.Metrics, glance)
 		menu.tokens = true
-		tip += "\n缺少完整问答耗时"
+		if x.Partial {
+			tip += "\n仅有部分用量"
+		} else {
+			tip += "\n缺少完整问答耗时"
+		}
 	}
 	return menu, tip
 }

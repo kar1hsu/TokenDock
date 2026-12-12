@@ -170,6 +170,9 @@ func consumedSpeed(m usage.Metrics) string {
 }
 
 func usageHint(m usage.Metrics) string {
+	if m.Measured == 0 && m.Partial {
+		return "仅有部分用量，暂不计算每分钟消耗。"
+	}
 	if m.Measured == 0 {
 		return "缺少完整问答耗时，无法计算每分钟消耗。"
 	}

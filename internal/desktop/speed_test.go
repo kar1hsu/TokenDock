@@ -203,3 +203,46 @@ func TestMenuBarPreference(t *testing.T) {
 		}
 	}
 }
+func TestTrendKeepsMetricAndExplainsGaps(t *testing.T) {
+	stamp := time.Date(2026, 12, 12, 17, 21, 5, 0, time.Local)
+	d := demo(stamp)
+	d.Recent = []usage.Sample{{Record: usage.Record{At: stamp.Add(-5 * time.Minute).UnixMilli(), Tool: usage.Codex, Counts: usage.Counts{Input: 1021, Output: 120}}}}
+	v := newView()
+	v.apply(d)
+	v.navigate(trends)
+	main := ui.NewTester(v.main, 1040, 712)
+	if !main.HasText("分钟用量 · tok") {
+		t.Fatal(main.Texts())
+	}
+	next := *d
+	next.RateTime = stamp.Add(30 * time.Second)
+	next.Recent = append(next.Recent, usage.Sample{Record: usage.Record{At: next.RateTime.UnixMilli(), Tool: usage.Codex}, MessageTokens: 324, GenerationMS: 4000})
+	v.apply(&next)
+	main.Frame()
+	if !main.HasText("分钟用量 · tok") {
+		t.Fatal("new sample replaced the selected chart")
+	}
+	tap(t, main, "查看生成速度")
+	if !main.HasText("灰色短线表示无计时 · 本分钟累计中") {
+		t.Fatal("missing gap legend")
+	}
+	r := usage.Filter{}.Rates(next.Recent, next.RateTime)
+	if timingStatus(r.Points[9]) != "有用量，缺少生成计时" || timingStatus(r.Points[10]) != "该分钟没有回复记录" || timingStatus(r.Current()) != "1 条计时回复" {
+		t.Fatal("cannot distinguish gaps")
+	}
+	if minuteName(r.Minute, 9) != "17:16" {
+		t.Fatal("wrong hover minute")
+	}
+	for i, rate := range []int64{54, 68, 0, 63, 31, 49, 32, 38, 56, 0, 54, 43, 0, 0, 81} {
+		if rate == 0 || i == 14 {
+			continue
+		}
+		next.Recent = append(next.Recent, usage.Sample{Record: usage.Record{At: stamp.Add(time.Duration(i-14) * time.Minute).UnixMilli(), Tool: usage.Codex}, MessageTokens: rate * 3, GenerationMS: 3000})
+	}
+	gaps := next
+	v.apply(&gaps)
+	main.Frame()
+	box, _ := main.Find("生成速度趋势")
+	main.MoveTo(ui.Point{X: box.X + 46 + (box.W-66)*9/14, Y: box.Y + box.H*.55})
+	snapshot(t, "gaps", main.Image())
+}

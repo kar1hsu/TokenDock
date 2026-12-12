@@ -43,7 +43,7 @@ func (kind speedKind) value(r usage.Rate) (float64, bool) {
 
 func (kind speedKind) text(r usage.Rate, monitored bool) string {
 	if kind == consumption {
-		if r.Responses == 0 && !monitored {
+		if r.Responses == 0 && (!monitored || r.Timed > 0) {
 			return "—"
 		}
 		return short(r.Total())
@@ -72,12 +72,15 @@ func estimate(value string) string {
 func (kind speedKind) hint(r usage.Rate, monitored bool) string {
 	if kind == generation {
 		if r.Timed == 0 {
-			return "本分钟没有带完整计时的 Codex 回复。Claude Code 和 Antigravity 当前只统计分钟用量。"
+			return "本分钟没有可计时的回复。Claude Code 和 Antigravity 日志目前不提供可用的生成计时。"
 		}
 		if r.FromMessages {
 			return fmt.Sprintf("本分钟完成了 %d 条可计时的回复。按回复内容 Token 数和各自耗时估算，不计工具执行时间。", r.Timed)
 		}
 		return fmt.Sprintf("本分钟有 %d / %d 条响应可估算。按生成时长加权，含推理输出。", r.Timed, r.Responses)
+	}
+	if r.Responses == 0 && r.Timed > 0 {
+		return "回复计时已到，尚未收到本分钟的用量记录。"
 	}
 	if !monitored && r.Responses == 0 {
 		return "没有可用的已开启来源。"
@@ -203,6 +206,9 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
 					ui.Row().Style(row, s.Gap(6)).Children(func() {
 						dot(indicator, 6)
 						word(kind.label(), labelSize, s.Medium, bodyText)
+						if kind == consumption && cur.Timed > 0 && cur.Responses == 0 {
+							word("待记录", 11, s.Medium, muted).Style(s.Background(field), s.Radius(4), s.Padding(1, 5))
+						}
 						if kind == generation && (cur.Responses > 0 || sample.Timed > 0) {
 							status := "估算"
 							if ago > 0 {
@@ -312,7 +318,7 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 			labels[i] = minuteName(r.Minute, i)
 		}
 	}
-	plot(kind.label()+"趋势", values, known, labels, flame, false, kind == generation, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	plot(kind.label()+"趋势", values, known, labels, flame, kind == consumption, kind == generation, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		rateTip(p, b, pt, i, r)
 	})
 }

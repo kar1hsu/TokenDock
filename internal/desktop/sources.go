@@ -80,7 +80,7 @@ func (v *view) sourcePage() {
 			ui.Box().Style(s.TextColor(bodyText), s.PaddingTop(1)).Children(func() { icon(lockIcon, 18) })
 			ui.Column().Style(grow, s.Gap(7)).Children(func() {
 				word("仅限本机", 14, s.Semibold, ink)
-				ui.Text("只读提取时间、模型、项目和用量，不保存对话正文。无需登录，不上传数据，也不修改 AI 工具。").Style(caption, s.LineHeight(1.55))
+				ui.Text("只读提取计时、模型、项目和用量。会话与问答标识只保存加盐摘要，不保存对话正文。无需登录，不上传数据，也不修改 AI 工具。").Style(caption, s.LineHeight(1.55))
 				ui.Text("开启前请确认服务条款和组织政策允许。暂停会保留统计，清除会撤销授权并移除本地索引，原始日志保持不变。").Style(caption, s.LineHeight(1.55))
 			})
 		})

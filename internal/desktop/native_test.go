@@ -157,7 +157,26 @@ func TestNativeSmoke(t *testing.T) {
 		mygo.RunOnMain(d.v.toggleSpeed)
 		waitFor("both speeds restored", func() bool { return d.tray.Bounds().Width == both })
 	}
-	mygo.RunOnMain(func() { d.show(overview) })
+	// Exercise the same scope binding as the popup and dashboard. The
+	// unmeasured Antigravity task counts towards global tokens, never
+	// towards the measured Codex speed.
+	surface := &scopeView{v: d.v, tray: true}
+	mygo.RunOnMain(func() { surface.choose(usage.Focus{Scope: usage.Global}) })
+	waitFor("scope shared by tray and window", func() bool {
+		snap := d.v.live.Peek()
+		x := snap.Activity.Resolve(d.v.focus.Peek())
+		title, _ := scopedTrayText(snap, d.v.focus.Peek())
+		return x.Total() == 1297 && x.Questions == 2 && title == (menuSpeed{generated: "≈40", consumed: "25.9K"}) && readScope(filepath.Join(home, "app-data", "scope")) == usage.Global
+	})
+	mygo.RunOnMain(func() {
+		a := d.v.live.Peek().Activity
+		surface.choose(usage.Focus{Scope: usage.Conversation, Session: a.Sessions[1].ID})
+	})
+	waitFor("pin to one Antigravity session", func() bool {
+		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
+		return title == (menuSpeed{consumed: "216", tokens: true})
+	})
+	mygo.RunOnMain(func() { surface.choose(usage.Focus{}); d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })
 	d.worker.Submit(monitor.Command{Action: monitor.Clear, Tool: usage.Codex})
 	waitFor("removing timed source restores actual untimed count", func() bool {

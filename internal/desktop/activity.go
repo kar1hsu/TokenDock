@@ -143,7 +143,7 @@ func (c *scopeView) sessionList() {
 		}
 		b := ui.ButtonBase().Label("会话 "+title+" "+stamp).Style(row, s.Height(56), s.Width(s.Fill), s.PaddingX(10), s.Gap(10), s.Radius(9),
 			s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
-			Tooltip(item.Tool.Name() + " · " + title + " · " + stamp + "\n" + n + " · " + totalText(item.Metrics, number) + " tokens").
+			Tooltip(item.Tool.Name() + " · " + title + "\n开始于 " + time.UnixMilli(item.First).Local().Format("2006/01/02 15:04:05") + "\n" + n + " · " + totalText(item.Metrics, number) + " tokens").
 			OnClick(func() { c.choose(usage.Focus{Scope: usage.Conversation, Session: item.ID}) })
 		b.Children(func() {
 			toolIcon(item.Tool, 23)
@@ -152,7 +152,7 @@ func (c *scopeView) sessionList() {
 				ui.Row().Style(row, s.Gap(4)).Children(func() {
 					word(stamp, 11, s.Regular, muted).Style(num)
 					ui.Spacer()
-					word(n, 11, s.Medium, muted)
+					word(n, 11, s.Medium, muted).Style(s.MinWidth(0))
 				})
 			})
 		})
@@ -201,6 +201,9 @@ func readings(m usage.Metrics, tray bool) {
 	}
 	if m.Measured == 0 {
 		use.badge = "未计时"
+		if m.Partial {
+			use.badge = "用量不全"
+		}
 	} else if m.Measured < m.Questions || m.Unassigned > 0 {
 		use.badge = "部分"
 	}
@@ -289,11 +292,12 @@ func detailHeading(title string, desc func() string) {
 	})
 }
 
+var nameCell = s.Of(equal, s.Grow(1.24))
 var detailRow = s.Of(row, s.PaddingX(11), s.Gap(7), s.Radius(8), s.Width(s.Fill), s.NoShrink(true))
 
 func detailsHeader(first string) {
 	ui.Row().Style(detailRow, s.Height(30), s.Background(canvas)).Children(func() {
-		word(first, 11, s.Medium, muted).Style(equal)
+		word(first, 11, s.Medium, muted).Style(nameCell)
 		for _, txt := range []string{"生成 tok/s", "消耗 tok/min", "输入", "输出", "Token 总量"} {
 			word(txt, 11, s.Medium, muted).Style(equal, s.TextAlign(s.End))
 		}
@@ -327,52 +331,58 @@ func (c *scopeView) answers(id string) {
 		}
 		return nil
 	}
-	detailHeading("问答明细", func() string {
-		x := selected()
-		if x == nil {
-			return ""
+	mode := ui.NewSignal(showList)
+	end := ui.NewSignal(0)
+	c.answerControls(selected, mode, end)
+	ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
+		if f == (usage.Focus{}) && f != prev {
+			end.Set(0)
 		}
-		if x.Unassigned > 0 {
-			return fmt.Sprintf("%d 次问答  ·  %d 条用量仅计入会话", x.Questions, x.Unassigned)
-		}
-		return fmt.Sprintf("%d 次问答  ·  最新在前", x.Questions)
 	})
 	ui.Show(func() bool { x := selected(); return x != nil && len(x.Answers) > 0 }, func() {
-		detailsHeader("问答")
-		list := ui.List(func() []usage.Answer {
-			if x := selected(); x != nil {
-				return x.Answers
-			}
-			return nil
-		}, func(a usage.Answer) string { return a.ID }, func(a usage.Answer, r ui.ListRow) {
-			on := func() bool { x := c.selection.Get().Answer; return x != nil && x.ID == a.ID }
-			stamp := time.UnixMilli(a.Last).Local().Format("01/02 15:04:05")
-			b := ui.ButtonBase().Label("查看问答 "+stamp).Style(detailRow, s.Height(46), s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
-				OnClick(func() { c.choose(usage.Focus{Session: id, Turn: a.ID}) })
-			b.Children(func() {
-				ui.Column().Style(equal, s.Gap(2)).Tooltip(stamp + " · " + a.Model).Children(func() {
-					ui.Text(func() string {
-						if x := selected(); x != nil {
-							return fmt.Sprintf("第 %d 问", len(x.Answers)-r.Index())
-						}
-						return ""
-					}).Style(s.FontWeight(s.Medium), s.FontSize(12), s.SingleLine(true), s.TextColor(ink), s.When(on, s.TextColor(accent)))
-					word(localStamp(a.Last), 10, s.Regular, muted).Style(num)
+		ui.Show(func() bool { return mode.Get() == showList }, func() {
+			detailsHeader("问答")
+			list := ui.List(func() []usage.Answer {
+				if x := selected(); x != nil {
+					return x.Answers
+				}
+				return nil
+			}, func(a usage.Answer) string { return a.ID }, func(a usage.Answer, r ui.ListRow) {
+				on := func() bool { x := c.selection.Get().Answer; return x != nil && x.ID == a.ID }
+				stamp := time.UnixMilli(a.Last).Local().Format("01/02 15:04:05")
+				b := ui.ButtonBase().Label("查看问答 "+stamp).Style(detailRow, s.Height(46), s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
+					OnClick(func() { c.choose(usage.Focus{Session: id, Turn: a.ID}) })
+				b.Children(func() {
+					ui.Column().Style(nameCell, s.Gap(2)).Tooltip(stamp + " · " + a.Model).Children(func() {
+						ui.Text(func() string {
+							if x := selected(); x != nil {
+								return fmt.Sprintf("第 %d 问", len(x.Answers)-r.Index())
+							}
+							return ""
+						}).Style(s.FontWeight(s.Medium), s.FontSize(12), s.SingleLine(true), s.TextColor(ink), s.When(on, s.TextColor(accent)))
+						word(localStamp(a.Last), 10, s.Regular, muted).Style(num)
+					})
+					metricCells(a.Metrics)
 				})
-				metricCells(a.Metrics)
+			}).RowHeight(47).KeepOffset(func() bool { return c.focus.Get().Turn == "" }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
+			list.Label("问答列表")
+			// Follow explicit navigation only. Background snapshots can reorder
+			// sessions and insert answers without commandeering either scroller.
+			ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
+				if f.Scope != usage.Latest || f == prev {
+					return
+				}
+				x := c.selection.Peek()
+				if x.Session != nil && x.Session.ID == id && x.Answer != nil {
+					list.ScrollTo(len(x.Session.Answers)-x.Number, 0)
+				}
 			})
-		}).RowHeight(47).KeepOffset(func() bool { return c.focus.Get().Turn == "" }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-		list.Label("问答列表")
-		// Follow explicit navigation only. Background snapshots can reorder
-		// sessions and insert answers without commandeering either scroller.
-		ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
-			if f.Scope != usage.Latest || f == prev {
-				return
-			}
-			x := c.selection.Peek()
-			if x.Session != nil && x.Session.ID == id && x.Answer != nil {
-				list.ScrollTo(len(x.Session.Answers)-x.Number, 0)
-			}
+		}, func() {
+			ui.Dynamic(func() {
+				if x := selected(); x != nil && len(x.Answers) > 0 {
+					c.comparison(x, mode.Get(), end)
+				}
+			})
 		})
 	}, func() {
 		word("日志缺少问答边界，无法拆分单次回答。", 12, s.Regular, muted).Style(s.MarginTop(16))
@@ -399,7 +409,7 @@ func (c *scopeView) toolList() {
 				continue
 			}
 			ui.Row().Style(detailRow, s.Height(52)).Children(func() {
-				ui.Row().Style(equal, s.Gap(5)).Children(func() {
+				ui.Row().Style(nameCell, s.Gap(5)).Children(func() {
 					toolIcon(t, 17)
 					word(t.Name(), 12, s.Medium, ink).Style(s.MinWidth(0)).Tooltip(t.Name())
 				})
