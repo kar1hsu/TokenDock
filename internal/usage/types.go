@@ -110,6 +110,8 @@ type Parser struct {
 	Timing *Timing
 	// Message is a speed observation, never an additional accounting event.
 	Message *MessageTiming
+	// Boundary is an explicit start or finish, independent of token accounting.
+	Boundary *Boundary
 }
 
 func Digest(salt string, fields ...string) string {
@@ -163,7 +165,7 @@ func (p *Parser) project(cwd string) Project {
 }
 
 func (p *Parser) event(at int64, id string, counts Counts) *Event {
-	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts}, ID: id, Turn: p.Cursor.Turn}
+	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts}, ID: id, Turn: p.group()}
 }
 
 // Bucket groups historical usage by local hour. It never includes request

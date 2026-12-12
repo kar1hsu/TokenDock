@@ -50,6 +50,7 @@ func (p *Parser) messageTiming(line []byte) bool {
 		id = Digest(p.Salt, "codex-interval", strconv.FormatInt(v.Start, 10), strconv.FormatInt(v.End, 10))
 	}
 	m := &MessageTiming{ID: id, At: v.End, Millis: elapsed, Tokens: v.Tokens}
+	m.Turn = p.group()
 	if v.TurnID != "" {
 		m.Turn = Digest(p.Salt, p.Cursor.Session, v.TurnID)
 	}

@@ -36,6 +36,7 @@ type Source struct {
 	Busy, Failed bool
 }
 type Snapshot struct {
+	Activity *usage.Activity
 	Sources  map[usage.Tool]Source
 	Rows     []usage.Bucket
 	Recent   []usage.Sample
@@ -119,11 +120,7 @@ func (w *Worker) tick(now time.Time) {
 
 func (w *Worker) load(ctx context.Context) error {
 	now := time.Now()
-	rows, err := w.db.Buckets(ctx, now)
-	if err != nil {
-		return err
-	}
-	recent, err := w.db.Recent(ctx, now)
+	reports, err := w.db.Reports(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -131,8 +128,8 @@ func (w *Worker) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.state.Rows, w.state.Aliases = rows, aliases
-	w.state.Recent, w.state.RateTime = recent, now
+	w.state.Rows, w.state.Aliases, w.state.Activity = reports.Rows, aliases, reports.Activity
+	w.state.Recent, w.state.RateTime = reports.Recent, now
 	return nil
 }
 
@@ -163,6 +160,7 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 	if w.state.Time.IsZero() || c.Action != Refresh {
 		if c.Action == Pause || c.Action == Clear {
 			w.state.Recent = nil
+			w.state.Activity = nil
 		}
 		if c.Action == Clear {
 			w.state.Rows, w.state.Aliases = nil, nil

@@ -1,0 +1,252 @@
+package usage
+
+import (
+	"cmp"
+	"slices"
+)
+
+// Scopes select whole answers. None of these views uses a time window.
+type Scope uint8
+
+const (
+	Latest Scope = iota
+	Conversation
+	Global
+)
+
+// An empty session follows the latest activity. Explicit selections only
+// live in memory and use opaque local digests.
+type Focus struct {
+	Scope         Scope
+	Session, Turn string
+}
+
+// Metrics are additive after identifying the winning usage records and
+// resolving message-vs-turn timing within each individual answer.
+type Metrics struct {
+	Rate
+	First, Last                     int64
+	DurationMS, MeasuredTokens      int64
+	Questions, Measured, Unassigned int
+	Partial                         bool
+	Model                           string
+	Project                         Project
+}
+
+func (m Metrics) Consumption() (float64, bool) {
+	if m.DurationMS <= 0 || m.Measured == 0 {
+		return 0, false
+	}
+	return float64(m.MeasuredTokens) * 60000 / float64(m.DurationMS), true
+}
+
+type Answer struct {
+	ID string
+	Metrics
+}
+
+type Session struct {
+	ID   string
+	Tool Tool
+	Metrics
+	Answers []Answer // newest activity first
+}
+
+type Activity struct {
+	Sessions []Session
+	ByTool   map[Tool]Metrics
+	Total    Metrics
+}
+
+type Selection struct {
+	Scope   Scope
+	Session *Session
+	Answer  *Answer
+	Number  int
+	Metrics
+}
+
+// Resolve follows new answers unless the user pinned a session or answer.
+// A removed selection falls back to the newest available data.
+func (a *Activity) Resolve(f Focus) Selection {
+	selected := Selection{Scope: f.Scope}
+	if a == nil || len(a.Sessions) == 0 {
+		return selected
+	}
+	if f.Scope == Global {
+		selected.Metrics = a.Total
+		return selected
+	}
+	s := &a.Sessions[0]
+	if f.Session != "" {
+		for i := range a.Sessions {
+			if a.Sessions[i].ID == f.Session {
+				s = &a.Sessions[i]
+				break
+			}
+		}
+	} else if f.Scope == Latest {
+		// An ungrouped record cannot replace a reliably identified answer.
+		for i := range a.Sessions {
+			other := &a.Sessions[i]
+			if len(other.Answers) > 0 && (len(s.Answers) == 0 || other.Answers[0].Last > s.Answers[0].Last) {
+				s = other
+			}
+			if len(s.Answers) > 0 && s.Answers[0].Last >= other.Last {
+				break
+			}
+		}
+	}
+	selected.Session = s
+	if f.Scope == Conversation {
+		selected.Metrics = s.Metrics
+		return selected
+	}
+	if len(s.Answers) == 0 {
+		return selected
+	}
+	pos := 0
+	if f.Turn != "" && f.Session == s.ID {
+		for i := range s.Answers {
+			if s.Answers[i].ID == f.Turn {
+				pos = i
+				break
+			}
+		}
+	}
+	selected.Answer = &s.Answers[pos]
+	selected.Number = len(s.Answers) - pos
+	selected.Metrics = selected.Answer.Metrics
+	return selected
+}
+
+type answerKey struct {
+	tool          Tool
+	session, turn string
+}
+
+type activityEntry struct {
+	Metrics
+	start, finish, duration int64
+}
+
+type ActivityBuilder struct {
+	turns map[answerKey]*activityEntry
+}
+
+// Add receives one deduplicated usage or timing record. The session and
+// turn come from structured metadata. Timestamps never determine grouping.
+func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
+	if session == "" {
+		return
+	}
+	if b.turns == nil {
+		b.turns = make(map[answerKey]*activityEntry)
+	}
+	key := answerKey{sample.Tool, session, clock.Turn}
+	m := b.turns[key]
+	if m == nil {
+		m = &activityEntry{}
+		b.turns[key] = m
+	}
+	m.Rate.add(sample)
+	m.Partial = m.Partial || sample.Partial
+	m.note(sample.At, sample.At, sample.Model, sample.Project)
+	if clock.Start > 0 && (m.start == 0 || clock.Start < m.start) {
+		m.start = clock.Start
+	}
+	if clock.End > m.finish || clock.End == m.finish && clock.Duration > 0 {
+		m.finish, m.duration = clock.End, clock.Duration
+	}
+}
+
+func (m *Metrics) note(first, last int64, model string, project Project) {
+	if first > 0 && (m.First == 0 || first < m.First) {
+		m.First = first
+	}
+	m.Last = max(m.Last, last)
+	if model != "" && model != "未知模型" {
+		if m.Model == "" {
+			m.Model = model
+		} else if m.Model != model {
+			m.Model = "多个模型"
+		}
+	}
+	if project.ID != "" && project.ID != "unknown" {
+		if m.Project.ID == "" {
+			m.Project = project
+		} else if m.Project.ID != project.ID {
+			m.Project = Project{ID: "mixed", Name: "多个项目"}
+		}
+	}
+}
+
+func (m *Metrics) combine(v Metrics) {
+	m.note(v.First, v.Last, v.Model, v.Project)
+	m.Counts = m.Counts.Plus(v.Counts)
+	m.Partial = m.Partial || v.Partial
+	m.Responses += v.Responses
+	m.Timed += v.Timed
+	m.generated += v.generated
+	m.ms += v.ms
+	m.FromMessages = m.FromMessages || v.FromMessages
+	m.MeasuredTokens += v.MeasuredTokens
+	m.DurationMS += v.DurationMS
+	m.Measured += v.Measured
+	m.Questions += v.Questions
+	m.Unassigned += v.Unassigned
+}
+
+func (b *ActivityBuilder) Build() *Activity {
+	result := &Activity{ByTool: make(map[Tool]Metrics)}
+	sessions := make(map[string]*Session)
+	for k, entry := range b.turns {
+		id := string(k.tool) + "/" + k.session
+		s := sessions[id]
+		if s == nil {
+			s = &Session{ID: id, Tool: k.tool}
+			sessions[id] = s
+		}
+		m := entry.Metrics
+		if k.turn == "" || k.turn == k.session {
+			m.Unassigned = m.Responses
+		} else {
+			m.Questions = 1
+			if entry.start > 0 && entry.start <= m.First {
+				m.First = entry.start
+			}
+			m.Last = max(m.Last, entry.finish)
+			duration := entry.duration
+			if duration == 0 && entry.start > 0 && entry.finish > entry.start {
+				duration = entry.finish - entry.start
+			}
+			if duration >= 100 && m.Responses > 0 {
+				m.DurationMS = duration
+				m.MeasuredTokens = m.Total()
+				m.Measured = 1
+			}
+			s.Answers = append(s.Answers, Answer{ID: k.turn, Metrics: m})
+		}
+		s.combine(m)
+	}
+	for _, s := range sessions {
+		slices.SortFunc(s.Answers, func(x, y Answer) int {
+			if n := cmp.Compare(y.Last, x.Last); n != 0 {
+				return n
+			}
+			return cmp.Compare(x.ID, y.ID)
+		})
+		result.Total.combine(s.Metrics)
+		part := result.ByTool[s.Tool]
+		part.combine(s.Metrics)
+		result.ByTool[s.Tool] = part
+		result.Sessions = append(result.Sessions, *s)
+	}
+	slices.SortFunc(result.Sessions, func(x, y Session) int {
+		if n := cmp.Compare(y.Last, x.Last); n != 0 {
+			return n
+		}
+		return cmp.Compare(x.ID, y.ID)
+	})
+	return result
+}

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"github.com/kar1hsu/TokenDock/internal/usage"
 	_ "modernc.org/sqlite"
@@ -43,6 +42,12 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS events_date ON events(at);
 CREATE INDEX IF NOT EXISTS events_tool_date ON events(tool,at);
 CREATE INDEX IF NOT EXISTS modern_turns ON events(turn_id) WHERE tool='codex' AND legacy=0;
+CREATE TABLE IF NOT EXISTS turn_info(
+ tool TEXT NOT NULL, file_id TEXT NOT NULL, turn_id TEXT NOT NULL, session_id TEXT NOT NULL,
+ started INTEGER NOT NULL, finished INTEGER NOT NULL, duration INTEGER NOT NULL,
+ PRIMARY KEY(tool,file_id,turn_id),
+ FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS message_times(
  tool TEXT NOT NULL, file_id TEXT NOT NULL, message_id TEXT NOT NULL, turn_id TEXT NOT NULL, at INTEGER NOT NULL,
  elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>0), content_tokens INTEGER NOT NULL CHECK(content_tokens>0),
@@ -51,6 +56,7 @@ CREATE TABLE IF NOT EXISTS message_times(
  FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS message_times_date ON message_times(at);
+CREATE INDEX IF NOT EXISTS message_times_turn ON message_times(turn_id);
 CREATE TABLE IF NOT EXISTS generation_times(
  tool TEXT NOT NULL, file_id TEXT NOT NULL, event_id TEXT NOT NULL, elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>0),
  PRIMARY KEY(tool,file_id,event_id),
@@ -213,117 +219,4 @@ func (s *Store) Aliases(ctx context.Context) ([]Alias, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
-}
-
-// Both charts must agree on the winning response, including archives and
-// the older cumulative events that overlap a per-response Codex record.
-const eligible = `WITH eligible AS (
-        SELECT e.*, ROW_NUMBER() OVER (PARTITION BY tool,event_id
-          ORDER BY rank DESC, at DESC, output DESC, file_id) AS winner
-        FROM events e WHERE at>=?1 AND at<?2
-        AND (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
-            WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id))
-    ) `
-
-func namedProject(project usage.Project, alias string) usage.Project {
-	if alias != "" {
-		return usage.Project{ID: "alias/" + alias, Name: alias}
-	}
-	if project.ID == "" {
-		project.ID = "unknown"
-	}
-	if project.Name == "" {
-		project.Name = "未归属项目"
-	}
-	return project
-}
-
-// Recent retains response timestamps without request, session or file IDs.
-// Paused sources are still part of history, but never part of a live rate.
-func (s *Store) Recent(ctx context.Context, now time.Time) ([]usage.Sample, error) {
-	rows, err := s.db.QueryContext(ctx, eligible+`, messages AS (
-		SELECT m.*,ROW_NUMBER() OVER (PARTITION BY tool,message_id ORDER BY at DESC,
-			(project_id<>'') DESC,(model<>'') DESC,file_id) AS winner
-		FROM message_times m WHERE at>=?1 AND at<?2
-	)
-		SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
-			e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0
-		FROM eligible e
-		JOIN sources s ON s.tool=e.tool AND s.enabled=1
-		LEFT JOIN aliases a ON a.id=e.project_id
-		LEFT JOIN generation_times g ON (g.tool,g.file_id,g.event_id)=(e.tool,e.file_id,e.event_id)
-            -- A recovered message can precede the original 0.1.1 estimate by a
-            -- minute boundary. Do not show that turn's estimate a second time.
-            AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.turn_id=e.turn_id AND m.turn_id<>'')
-		WHERE e.winner=1
-		UNION ALL
-		SELECT m.at,m.tool,m.model,m.project_id,m.project_name,COALESCE(a.title,''),
-			0,0,0,0,0,0,0,m.elapsed_ms,m.content_tokens
-		FROM messages m
-		JOIN sources s ON s.tool=m.tool AND s.enabled=1
-		LEFT JOIN aliases a ON a.id=m.project_id
-		WHERE m.winner=1 ORDER BY 1`, now.Add(-usage.RateHistory).UnixMilli()+1, now.UnixMilli()+1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []usage.Sample
-	for rows.Next() {
-		var a string
-		var v usage.Sample
-		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &a, &v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS, &v.MessageTokens); err != nil {
-			return nil, err
-		}
-		v.Project = namedProject(v.Project, a)
-		if v.Model == "" {
-			v.Model = "未知模型"
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
-// Buckets returns at most 30 local calendar days. Keep time zone conversion in
-// Go so DST transitions and user time zone changes do not need a reindex.
-func (s *Store) Buckets(ctx context.Context, now time.Time) ([]usage.Bucket, error) {
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	rows, err := s.db.QueryContext(ctx, eligible+`SELECT at,tool,model,project_id,project_name,COALESCE(a.title,''),
-        input,output,cache_read,cache_write,reasoning,missing,partial
-        FROM eligible LEFT JOIN aliases a ON a.id=project_id WHERE winner=1`,
-		midnight.AddDate(0, 0, -29).UnixMilli(), midnight.AddDate(0, 0, 1).UnixMilli())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	type key struct {
-		tool       usage.Tool
-		project    usage.Project
-		model, day string
-		hour       int
-	}
-	indices := make(map[key]int)
-	var result []usage.Bucket
-	for rows.Next() {
-		var at int64
-		var a string
-		var b usage.Bucket
-		if err := rows.Scan(&at, &b.Tool, &b.Model, &b.Project.ID, &b.Project.Name, &a, &b.Input, &b.Output, &b.Read, &b.Write, &b.Reason, &b.Missing, &b.Partial); err != nil {
-			return nil, err
-		}
-		t := time.UnixMilli(at).In(now.Location())
-		b.Day, b.Hour = t.Format(time.DateOnly), t.Hour()
-		b.Project = namedProject(b.Project, a)
-		if b.Model == "" {
-			b.Model = "未知模型"
-		}
-		k := key{b.Tool, b.Project, b.Model, b.Day, b.Hour}
-		if i, ok := indices[k]; ok {
-			result[i].Counts = result[i].Counts.Plus(b.Counts)
-			result[i].Partial = result[i].Partial || b.Partial
-		} else {
-			indices[k] = len(result)
-			result = append(result, b)
-		}
-	}
-	return result, rows.Err()
 }

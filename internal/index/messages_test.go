@@ -61,15 +61,15 @@ func TestIndependentMessageIndex(t *testing.T) {
 	if bad != 0 {
 		t.Fatal("raw message data retained")
 	}
-	// A quiet scan allows the speed cache to expire without deleting any usage.
+	// Leaving the trend must not erase a past answer's generation clock.
 	_, err = s.db.ExecContext(ctx, "UPDATE message_times SET at=?", now.Add(-usage.RateHistory).UnixMilli())
 	check(t, err)
 	if p := scan(t, s, usage.Codex); p.Changed != 0 {
 		t.Fatal("unexpected reread", p)
 	}
 	check(t, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM message_times").Scan(&bad))
-	if bad != 0 || total() != 120 {
-		t.Fatal("timing retention", bad)
+	if bad != 2 || total() != 120 || len(find(now)) != 1 {
+		t.Fatal("historical timing leaked into the live trend or was lost", bad)
 	}
 	fresh := timedMessage(now.Add(-time.Second), "msg-new")
 	appendText(t, path, fresh)
@@ -93,7 +93,7 @@ func TestIndependentMessageIndex(t *testing.T) {
 	}
 }
 
-func TestRecoverActiveCodexTailOnce(t *testing.T) {
+func TestRebuildAllQuestionBoundariesOnce(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
 	check(t, s.Enable(ctx, usage.Codex, ""))
@@ -110,7 +110,7 @@ func TestRecoverActiveCodexTailOnce(t *testing.T) {
 	check(t, err)
 	check(t, s.SetAlias(ctx, aliases[0].Project.ID, "Existing"))
 	// Simulate 0.1.1 keeping its accounting table and incremental cursors.
-	_, err = s.db.ExecContext(ctx, `DROP TABLE message_times;
+	_, err = s.db.ExecContext(ctx, `DROP TABLE turn_info; DROP TABLE message_times;
     UPDATE files SET version=1;
     INSERT INTO generation_times SELECT tool,file_id,event_id,1000 FROM events`)
 	check(t, err)
@@ -118,7 +118,7 @@ func TestRecoverActiveCodexTailOnce(t *testing.T) {
 	next, err := Open(filepath.Join(home, "local # data"), home)
 	check(t, err)
 	defer next.Close()
-	if p := scan(t, next, usage.Codex); p.Total != 2 || p.Changed != 1 {
+	if p := scan(t, next, usage.Codex); p.Total != 2 || p.Changed != 2 {
 		t.Fatal("wrong upgrade scope", p)
 	}
 	if p := scan(t, next, usage.Codex); p.Changed != 0 {
@@ -126,8 +126,8 @@ func TestRecoverActiveCodexTailOnce(t *testing.T) {
 	}
 	var count int
 	check(t, next.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM message_times").Scan(&count))
-	if count != 1 {
-		t.Fatal("backfilled expired messages", count)
+	if count != 3 {
+		t.Fatal("missing historical messages", count)
 	}
 	recent, err := next.Recent(ctx, stamp)
 	check(t, err)
@@ -152,13 +152,13 @@ func TestRecoverActiveCodexTailOnce(t *testing.T) {
 	}
 }
 
-func TestUpgradeStartsInsideLongLineAndResumesPartialWrite(t *testing.T) {
+func TestUpgradeIncludesOldMessagesAndResumesPartialWrite(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
 	check(t, s.Enable(ctx, usage.Codex, ""))
 	stamp := time.Now().UTC().Add(-3 * time.Second)
 	path := save(t, home, ".codex/sessions/rollout-tail.jsonl", ctxLine+timedMessage(stamp, "outside-tail"))
-	// A sparse synthetic line places the first reply beyond the recovery limit.
+	// A sparse synthetic line places the first reply beyond the old 16 MiB tail.
 	f, err := os.OpenFile(path, os.O_WRONLY, 0600)
 	check(t, err)
 	_, err = f.Seek(17<<20, 0)
@@ -174,9 +174,9 @@ func TestUpgradeStartsInsideLongLineAndResumesPartialWrite(t *testing.T) {
 	scan(t, s, usage.Codex)
 	rows, err := s.Recent(ctx, stamp.Add(2*time.Second))
 	check(t, err)
-	if len(rows) != 2 || rows[0].At != stamp.Add(time.Second).UnixMilli() || rows[1].At != stamp.Add(2*time.Second).UnixMilli() ||
+	if len(rows) != 3 || rows[0].At != stamp.UnixMilli() || rows[1].At != stamp.Add(time.Second).UnixMilli() || rows[2].At != stamp.Add(2*time.Second).UnixMilli() ||
 		rows[0].Model != "gpt-5" || rows[1].Project.Name != "Example" {
-		t.Fatal("lost context or replayed outside tail", rows)
+		t.Fatal("lost context or old message", rows)
 	}
 	if p := scan(t, s, usage.Codex); p.Changed != 0 {
 		t.Fatal("partial write not consumed", p)

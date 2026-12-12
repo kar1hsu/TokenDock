@@ -82,6 +82,7 @@ func timestamp(s string) int64 {
 func (p *Parser) Parse(line []byte) (*Event, error) {
 	p.Timing = nil
 	p.Message = nil
+	p.Boundary = nil
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil, nil
@@ -180,13 +181,26 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		c.Turn = c.Session
 	}
 	if l.Type == "event_msg" && (v.Type == "task_started" || v.Type == "turn_started") {
+		// Never carry an earlier turn across a new task lacking an ID.
+		if v.TurnID == "" {
+			c.Turn = c.Session
+		}
 		c.Window = nil
 		if start := timestamp(l.Timestamp); start > 0 && v.TurnID != "" {
+			p.Boundary = &Boundary{Turn: c.Turn, Start: start}
 			c.Window = &TurnWindow{Turn: c.Turn, Start: start}
 		}
 		return nil, nil
 	}
 	if l.Type == "event_msg" && (v.Type == "task_complete" || v.Type == "turn_complete") {
+		if v.TurnID != "" && v.Error == nil {
+			if end := timestamp(l.Timestamp); end > 0 {
+				p.Boundary = &Boundary{Turn: c.Turn, End: end}
+				if v.Duration != nil && *v.Duration > 0 && *v.Duration <= end {
+					p.Boundary.Duration = *v.Duration
+				}
+			}
+		}
 		p.finishTurn(l)
 		return nil, nil
 	}
@@ -250,6 +264,9 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 }
 
 func (p *Parser) claude(line []byte) (*Event, error) {
+	if bytes.Contains(line, []byte(`"user"`)) && p.claudePrompt(line) {
+		return nil, nil
+	}
 	if !bytes.Contains(line, []byte("assistant")) || !bytes.Contains(line, []byte("usage")) {
 		return nil, nil
 	}
@@ -258,6 +275,8 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 		CWD       string `json:"cwd"`
 		Timestamp string `json:"timestamp"`
 		Request   string `json:"requestId"`
+		Session   string `json:"sessionId"`
+		Prompt    string `json:"promptId"`
 		Message   struct {
 			ID    string `json:"id"`
 			Model string `json:"model"`
@@ -288,6 +307,10 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 	if !ok {
 		return nil, ErrIncomplete
 	}
+	p.claudeSession(l.Session)
+	if l.Prompt != "" {
+		p.Cursor.Turn = Digest(p.Salt, p.Cursor.Session, "prompt", l.Prompt)
+	}
 	if l.CWD != "" {
 		p.Cursor.Project = p.project(l.CWD)
 	}
@@ -299,12 +322,15 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 	}
 	if m.Stop != "" && !partial {
 		e.Rank = 2
+		if (m.Stop == "end_turn" || m.Stop == "stop_sequence" || m.Stop == "max_tokens") && p.Cursor.Turn != "" {
+			p.Boundary = &Boundary{Turn: e.Turn, End: at}
+		}
 	}
 	return e, nil
 }
 
 func (p *Parser) gravity(line []byte) (*Event, error) {
-	if !bytes.Contains(line, []byte("PLANNER_RESPONSE")) && !bytes.Contains(line, []byte("CHECKPOINT")) {
+	if !bytes.Contains(line, []byte("PLANNER_RESPONSE")) && !bytes.Contains(line, []byte("CHECKPOINT")) && !bytes.Contains(line, []byte("USER_INPUT")) {
 		return nil, nil
 	}
 	var l struct {
@@ -320,6 +346,14 @@ func (p *Parser) gravity(line []byte) (*Event, error) {
 	}
 	if json.Unmarshal(line, &l) != nil {
 		return nil, ErrIncomplete
+	}
+	if l.Type == "USER_INPUT" {
+		p.Cursor.Turn = ""
+		if l.Step != nil && *l.Step >= 0 && p.Cursor.Session != "" {
+			p.Cursor.Turn = Digest(p.Salt, p.Cursor.Session, "user_input", strconv.FormatInt(*l.Step, 10))
+			p.Boundary = &Boundary{Turn: p.Cursor.Turn, Start: timestamp(l.At)}
+		}
+		return nil, nil
 	}
 	if l.Type != "PLANNER_RESPONSE" && l.Type != "CHECKPOINT" || l.Source != "" && l.Source != "MODEL" {
 		return nil, nil
