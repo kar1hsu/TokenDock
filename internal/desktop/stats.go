@@ -341,7 +341,7 @@ func (v *view) empty(snap *monitor.Snapshot) {
 		if src.Busy {
 			title, body = "正在读取本地日志", "首次导入可能需要一些时间，可以关闭窗口让应用继续统计。"
 			if src.NeedsRegroup {
-				title, body = "正在整理 Codex 会话", "正在把后台任务归入对应问答。整理完成后会自动显示统计。"
+				title, body = "正在整理项目与会话", "正在按项目整理会话和问答，完成后会自动显示统计。"
 				break
 			}
 		}

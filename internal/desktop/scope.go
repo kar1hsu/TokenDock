@@ -128,13 +128,10 @@ func (c *scopeView) selector() {
 }
 
 func sessionTitle(s *usage.Session) string {
-	if s.Project.Name != "" {
-		return s.Project.Name
+	if s.Home.Name != "" {
+		return s.Home.Name
 	}
-	if s.Model != "" {
-		return s.Model
-	}
-	return s.Tool.Name()
+	return "未归属项目"
 }
 
 func localStamp(at int64) string {

@@ -90,7 +90,12 @@ func selectionDetail(x usage.Selection, a *usage.Activity) string {
 		return ""
 	}
 	parts := []string{x.Session.Tool.Name()}
-	if x.Model != "" && x.Model != sessionTitle(x.Session) {
+	if x.Answer != nil {
+		parts = append(parts, modelNames(x.Answer))
+		if p := x.Answer.Project; p.ID != "" && p.ID != "mixed" && p.ID != x.Session.Home.ID {
+			parts = append(parts, p.Name)
+		}
+	} else if x.Model != "" && x.Model != "多个模型" {
 		parts = append(parts, x.Model)
 	}
 	if x.Last > 0 {
@@ -100,6 +105,13 @@ func selectionDetail(x usage.Selection, a *usage.Activity) string {
 		parts = append(parts, durationText(x.DurationMS))
 	}
 	return strings.Join(parts, "   ·   ")
+}
+
+func modelNames(a *usage.Answer) string {
+	if len(a.Models) == 0 {
+		return "未记录模型"
+	}
+	return strings.Join(a.Models, " / ")
 }
 
 func (c *scopeView) follow() {
@@ -113,102 +125,6 @@ func (c *scopeView) follow() {
 			return
 		}
 		action("回到最新", nil, quiet, func() { c.choose(usage.Focus{}) }).Style(s.FontSize(12), s.TextColor(accent), s.PaddingX(5), s.Height(25))
-	})
-}
-
-// Only disambiguate independent chats that share a tool and display name.
-// The short local code never contains a client thread ID or a chat title.
-type sessionRow struct {
-	usage.Session
-	tag string
-}
-
-func sessionRows(a *usage.Activity) []sessionRow {
-	if a == nil {
-		return nil
-	}
-	type group struct {
-		tool  usage.Tool
-		title string
-	}
-	count := make(map[group]int)
-	for i := range a.Sessions {
-		s := &a.Sessions[i]
-		count[group{s.Tool, sessionTitle(s)}]++
-	}
-	rows := make([]sessionRow, len(a.Sessions))
-	for i, s := range a.Sessions {
-		rows[i].Session = s
-		if count[group{s.Tool, sessionTitle(&s)}] > 1 {
-			rows[i].tag = "#" + strings.ToUpper(usage.Digest("local-session-label", s.ID)[:5])
-		}
-	}
-	return rows
-}
-
-func (c *scopeView) sessionList() {
-	ui.Row().Style(row, s.Height(63), s.NoShrink(true), s.PaddingX(4)).Children(func() {
-		word("会话", 17, s.Semibold, ink)
-		ui.Text(func() string {
-			if a := c.book.Get(); a != nil {
-				return number(int64(len(a.Sessions)))
-			}
-			return ""
-		}).Style(caption, num)
-		ui.Spacer()
-		c.follow()
-	})
-	list := ui.List(func() []sessionRow {
-		return sessionRows(c.book.Get())
-	}, func(item sessionRow) string { return item.ID }, func(item sessionRow, _ ui.ListRow) {
-		on := func() bool { sel := c.selection.Get().Session; return sel != nil && sel.ID == item.ID }
-		title := sessionTitle(&item.Session)
-		full := title
-		if item.tag != "" {
-			full += " " + item.tag
-		}
-		stamp := localStamp(item.Last)
-		n := fmt.Sprintf("%d 问", item.Questions)
-		if item.Questions == 0 {
-			n = "仅合计"
-		}
-		b := ui.ButtonBase().Label("会话 "+full+" "+stamp).Style(row, s.Height(56), s.Width(s.Fill), s.PaddingX(10), s.Gap(10), s.Radius(9),
-			s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
-			Tooltip(item.Tool.Name() + " · " + full + "\n开始于 " + time.UnixMilli(item.First).Local().Format("2006/01/02 15:04:05") + "\n" + n + " · " + totalText(item.Metrics, number) + " tokens" + backgroundHint(item.Metrics)).
-			OnClick(func() { c.choose(usage.Focus{Scope: usage.Conversation, Session: item.ID}) })
-		b.Children(func() {
-			toolIcon(item.Tool, 27)
-			ui.Column().Style(equal, s.Gap(5)).Children(func() {
-				ui.Row().Style(row, s.Gap(5)).Children(func() {
-					word(title, 13, s.Semibold, ink).Style(equal, s.When(on, s.TextColor(accent)))
-					if item.tag != "" {
-						word(item.tag, 10, s.Medium, muted).Style(num, s.NoShrink(true)).Tooltip("同名会话的本机区分码")
-					}
-				})
-				ui.Row().Style(row, s.Gap(4)).Children(func() {
-					word(stamp, 11, s.Regular, muted).Style(num)
-					ui.Spacer()
-					word(n, 11, s.Medium, muted).Style(s.MinWidth(0))
-				})
-			})
-		})
-	}).RowHeight(60).KeepOffset(true).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-	list.Label("会话列表")
-	ui.Watch(c.focus.Get, func(f, prev usage.Focus) {
-		if f.Scope == usage.Global || f == prev || f.Turn != "" && prev.Turn != f.Turn {
-			return
-		}
-		x := c.selection.Peek()
-		if x.Session == nil {
-			return
-		}
-		sessions := c.book.Peek().Sessions
-		for i := range sessions {
-			if sessions[i].ID == x.Session.ID {
-				list.ScrollTo(i, 0)
-				return
-			}
-		}
 	})
 }
 
@@ -342,7 +258,7 @@ func detailHeading(title string, desc func() string) {
 	})
 }
 
-var nameCell = s.Of(equal, s.Grow(1.24))
+var nameCell = s.Of(equal, s.Grow(1.9))
 var detailRow = s.Of(row, s.PaddingX(11), s.Gap(7), s.Radius(8), s.Width(s.Fill), s.NoShrink(true))
 
 func detailsHeader(first string) {
@@ -391,7 +307,7 @@ func (c *scopeView) answers(id string) {
 	})
 	ui.Show(func() bool { x := selected(); return x != nil && len(x.Answers) > 0 }, func() {
 		ui.Show(func() bool { return mode.Get() == showList }, func() {
-			detailsHeader("问答")
+			detailsHeader("问答 / 模型")
 			list := ui.List(func() []usage.Answer {
 				if x := selected(); x != nil {
 					return x.Answers
@@ -403,14 +319,25 @@ func (c *scopeView) answers(id string) {
 				b := ui.ButtonBase().Label("查看问答 "+stamp).Style(detailRow, s.Height(46), s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
 					OnClick(func() { c.choose(usage.Focus{Session: id, Turn: a.ID}) })
 				b.Children(func() {
-					ui.Column().Style(nameCell, s.Gap(2)).Tooltip(stamp + " · " + a.Model).Children(func() {
-						ui.Text(func() string {
-							if x := selected(); x != nil {
-								return fmt.Sprintf("第 %d 问", len(x.Answers)-r.Index())
+					models := modelNames(&a)
+					ui.Column().Style(nameCell, s.Gap(2)).Tooltip(stamp + "\n" + models).Children(func() {
+						ui.Row().Style(row, s.Gap(6)).Children(func() {
+							ui.Text(func() string {
+								if x := selected(); x != nil {
+									return fmt.Sprintf("第 %d 问", len(x.Answers)-r.Index())
+								}
+								return ""
+							}).Style(s.FontWeight(s.Medium), s.FontSize(12), s.SingleLine(true), s.TextColor(ink), s.When(on, s.TextColor(accent)))
+							word(localStamp(a.Last), 10, s.Regular, muted).Style(num)
+						})
+						ui.Row().Style(row, s.Gap(5)).Children(func() {
+							if len(a.Models) > 1 {
+								word(a.Models[0], 11, s.Regular, muted).Style(s.MinWidth(0))
+								word(fmt.Sprintf("+%d", len(a.Models)-1), 10, s.Medium, muted).Style(s.NoShrink(true), s.Background(subtle), s.Radius(4), s.PaddingX(4))
+							} else {
+								word(models, 11, s.Regular, muted).Style(s.MinWidth(0))
 							}
-							return ""
-						}).Style(s.FontWeight(s.Medium), s.FontSize(12), s.SingleLine(true), s.TextColor(ink), s.When(on, s.TextColor(accent)))
-						word(localStamp(a.Last), 10, s.Regular, muted).Style(num)
+						})
 					})
 					metricCells(a.Metrics)
 				})

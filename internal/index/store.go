@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS files(
  signature BLOB NOT NULL, cursor TEXT NOT NULL, issues INTEGER NOT NULL, version INTEGER NOT NULL,
  PRIMARY KEY(tool,file_id)
 );
+CREATE TABLE IF NOT EXISTS file_notes(
+ tool TEXT NOT NULL, file_id TEXT NOT NULL,
+ fork_bases INTEGER NOT NULL, resets INTEGER NOT NULL, non_usage INTEGER NOT NULL,
+ PRIMARY KEY(tool,file_id),
+ FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS session_projects(
+ tool TEXT NOT NULL, file_id TEXT NOT NULL, session_id TEXT NOT NULL,
+ project_id TEXT NOT NULL, project_name TEXT NOT NULL, relocated INTEGER NOT NULL,
+ PRIMARY KEY(tool,file_id,session_id),
+ FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS events(
  tool TEXT NOT NULL, file_id TEXT NOT NULL, event_id TEXT NOT NULL, turn_id TEXT NOT NULL,
  at INTEGER NOT NULL, rank INTEGER NOT NULL, legacy INTEGER NOT NULL,
@@ -91,8 +103,9 @@ type Status struct {
 	Folder              string
 	Updated             int64
 	Files, Issues       int
-	LastEvent           int64
-	NeedsRegroup        bool
+	Notes
+	LastEvent    int64
+	NeedsRegroup bool
 }
 
 func Open(dir, home string) (*Store, error) {
@@ -142,8 +155,11 @@ func (s *Store) Status(ctx context.Context, tool usage.Tool) (Status, error) {
         (SELECT COUNT(*) FROM files WHERE tool=s.tool),
         (SELECT COALESCE(SUM(issues),0) FROM files WHERE tool=s.tool),
         (SELECT COALESCE(MAX(at),0) FROM events WHERE tool=s.tool),
-        s.tool='codex' AND EXISTS(SELECT 1 FROM files WHERE tool=s.tool AND version<?)
-        FROM sources s WHERE tool=?`, parserVersion(usage.Codex), tool).Scan(&st.Enabled, &st.Folder, &st.Updated, &st.Files, &st.Issues, &st.LastEvent, &st.NeedsRegroup)
+        EXISTS(SELECT 1 FROM files WHERE tool=s.tool AND version<?),
+        COALESCE(SUM(n.fork_bases),0), COALESCE(SUM(n.resets),0), COALESCE(SUM(n.non_usage),0)
+        FROM sources s LEFT JOIN file_notes n ON n.tool=s.tool WHERE s.tool=? GROUP BY s.tool`,
+		parserVersion(tool), tool).Scan(&st.Enabled, &st.Folder, &st.Updated, &st.Files, &st.Issues, &st.LastEvent,
+		&st.NeedsRegroup, &st.ForkBases, &st.Resets, &st.NonUsage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
@@ -187,7 +203,8 @@ func (s *Store) Clear(ctx context.Context, t usage.Tool) error {
 	if _, err = tx.ExecContext(ctx, "DELETE FROM sources WHERE tool=?", t); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM aliases WHERE NOT EXISTS(SELECT 1 FROM events WHERE project_id=aliases.id)"); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM aliases WHERE NOT EXISTS(SELECT 1 FROM events WHERE project_id=aliases.id)
+        AND NOT EXISTS(SELECT 1 FROM session_projects WHERE project_id=aliases.id)`); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -211,8 +228,8 @@ func (s *Store) SetAlias(ctx context.Context, id, title string) error {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO aliases(id,title) SELECT ?,?
-      WHERE EXISTS (SELECT 1 FROM events WHERE project_id=?)
-      ON CONFLICT(id) DO UPDATE SET title=excluded.title`, id, title, id)
+      WHERE EXISTS (SELECT 1 FROM events WHERE project_id=?) OR EXISTS (SELECT 1 FROM session_projects WHERE project_id=?)
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title`, id, title, id, id)
 	return err
 }
 
@@ -223,7 +240,8 @@ type Alias struct {
 
 func (s *Store) Aliases(ctx context.Context) ([]Alias, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT project_id, MAX(project_name), COALESCE(a.title,'')
-        FROM events LEFT JOIN aliases a ON project_id=a.id WHERE project_id<>'' GROUP BY project_id ORDER BY 2,1`)
+        FROM (SELECT project_id,project_name FROM events UNION ALL SELECT project_id,project_name FROM session_projects)
+        LEFT JOIN aliases a ON project_id=a.id WHERE project_id<>'' GROUP BY project_id ORDER BY 2,1`)
 	if err != nil {
 		return nil, err
 	}

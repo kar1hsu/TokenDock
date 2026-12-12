@@ -232,13 +232,23 @@ func TestRestrictAccess(t *testing.T) {
 func TestLargeLineAndCancel(t *testing.T) {
 	src := strings.Repeat("x", maxLine+400) + "\nvalid\npartial"
 	var got []string
-	offset, err := readLines(t.Context(), strings.NewReader(src), false, func(b []byte) error { got = append(got, string(b)); return nil })
-	if err != nil || int(offset) != len(src)-7 || len(got) != 2 || got[0] != "" || got[1] != "valid\n" {
+	offset, err := readLines(t.Context(), strings.NewReader(src), false, func(b []byte, oversized bool) error {
+		if oversized {
+			if len(b) != 2048 {
+				t.Fatal("expected a bounded prefix", len(b))
+			}
+			got = append(got, "oversized")
+		} else {
+			got = append(got, string(b))
+		}
+		return nil
+	})
+	if err != nil || int(offset) != len(src)-7 || len(got) != 2 || got[0] != "oversized" || got[1] != "valid\n" {
 		t.Fatal(offset, got, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := readLines(ctx, strings.NewReader(src), false, func([]byte) error { return nil }); err != context.Canceled {
+	if _, err := readLines(ctx, strings.NewReader(src), false, func([]byte, bool) error { return nil }); err != context.Canceled {
 		t.Fatal(err)
 	}
 }

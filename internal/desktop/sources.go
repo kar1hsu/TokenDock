@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -44,10 +45,27 @@ func statusOf(src monitor.Source) (string, s.Color) {
 	case src.LastEvent == 0:
 		return "没有可核算的用量", warning
 	case src.Issues != 0:
-		return fmt.Sprintf("%d 条记录待核实", src.Issues), warning
+		return fmt.Sprintf("%d 条记录无法核算", src.Issues), warning
 	default:
 		return "已开启", turquoise
 	}
+}
+
+func sourceNotes(src monitor.Source) (string, string) {
+	var labels, details []string
+	if src.ForkBases > 0 {
+		labels = append(labels, fmt.Sprintf("%d 条分叉起点", src.ForkBases))
+		details = append(details, "分叉时继承的累计值只用作起点，避免重复计入原会话。")
+	}
+	if src.Resets > 0 {
+		labels = append(labels, fmt.Sprintf("%d 次计数回退", src.Resets))
+		details = append(details, "累计值变小时重新计数。回退前后的差额无法确认，实际用量可能更高。")
+	}
+	if src.NonUsage > 0 {
+		labels = append(labels, fmt.Sprintf("%d 条超长非用量记录", src.NonUsage))
+		details = append(details, "已跳过可识别的上下文压缩、消息或工具返回，不影响用量统计。")
+	}
+	return strings.Join(labels, "   ·   "), strings.Join(details, "\n")
 }
 
 func (v *view) sourcePage() {
@@ -108,13 +126,20 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
 				if src.Updated > 0 {
 					hint += "   ·   上次更新 " + time.Unix(src.Updated, 0).Format("01/02 15:04")
 				}
-				if src.Missing || src.Skipped > 0 {
+				if src.Missing || src.Skipped > 0 || src.Failed {
 					hint = "检查目录与权限后刷新。保留上次成功读取的记录。"
-				}
-				if src.Issues > 0 || src.LastEvent == 0 && src.Files > 0 && !src.Busy {
-					hint = "缺少可靠的用量字段，统计可能不完整。"
+				} else if src.Issues > 0 {
+					hint = "部分记录格式异常、超出读取上限或缺少用量字段。仅统计已确认的用量。"
+				} else if src.LastEvent == 0 && src.Files > 0 && !src.Busy {
+					hint = "日志中尚未找到可核算的用量。"
 				}
 				word(hint, 11, s.Regular, muted).Tooltip(hint)
+				if notes, details := sourceNotes(src); notes != "" {
+					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Tooltip(details).Children(func() {
+						icon(infoIcon, 13)
+						word(notes, 11, s.Regular, muted)
+					})
+				}
 			}
 		})
 		if !src.Authorized {

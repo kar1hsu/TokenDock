@@ -105,6 +105,7 @@ func (p *Parser) claudePrompt(line []byte) bool {
 		Type    string       `json:"type"`
 		ID      string       `json:"uuid"`
 		Session string       `json:"sessionId"`
+		CWD     string       `json:"cwd"`
 		Prompt  string       `json:"promptId"`
 		At      string       `json:"timestamp"`
 		Meta    bool         `json:"isMeta"`
@@ -121,6 +122,7 @@ func (p *Parser) claudePrompt(line []byte) bool {
 		return true
 	}
 	p.claudeSession(l.Session)
+	p.setOrigin(l.CWD, false)
 	p.Cursor.Turn = ""
 	switch {
 	case l.Prompt != "":

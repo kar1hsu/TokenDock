@@ -5,8 +5,6 @@ package usage
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -95,6 +93,7 @@ type Event struct {
 type Cursor struct {
 	Session, Turn, Model string
 	RootSession          string `json:",omitempty"` // only for linked Codex background threads
+	HasOrigin            bool   `json:",omitempty"`
 	Project              Project
 	Previous             *Counts
 	Fork                 bool
@@ -113,6 +112,9 @@ type Parser struct {
 	Message *MessageTiming
 	// Boundary carries a clock or an explicit link to a foreground answer.
 	Boundary *Boundary
+	// Origin is the directory used for navigation, separate from the
+	// actual working directory of each accounting event.
+	Origin *SessionOrigin
 }
 
 func Digest(salt string, fields ...string) string {
@@ -148,21 +150,6 @@ func modelName(s string) string {
 		}
 	}
 	return s
-}
-
-func (p *Parser) project(cwd string) Project {
-	if cwd == "" || len(cwd) > 32768 {
-		return Project{}
-	}
-	path := filepath.Clean(cwd)
-	name := safeLabel(filepath.Base(path), 96)
-	if name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
-		name = ""
-	}
-	if runtime.GOOS == "windows" {
-		path = strings.ToLower(path)
-	}
-	return Project{Digest(p.Salt, "project", path), name}
 }
 
 func (p *Parser) event(at int64, id string, counts Counts) *Event {

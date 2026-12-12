@@ -16,12 +16,13 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// v4 adds parent links for Codex. Other sources keep their v3 cursors.
+// All sources now capture session origins. Codex also separates
+// non-usage envelopes and counter baselines from malformed usage.
 func parserVersion(tool usage.Tool) int {
 	if tool == usage.Codex {
-		return 4
+		return 5
 	}
-	return 3
+	return 4
 }
 
 const maxLine = 12 << 20
@@ -167,13 +168,11 @@ ON CONFLICT(tool,file_id,event_id) DO UPDATE SET
  reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial
  WHERE (excluded.rank,excluded.at,excluded.output)>=(events.rank,events.at,events.output)`
 
-// Only child threads need new information from the body of a v3 file.
-// For an unchanged, single-thread main rollout the header and existing
-// cursor suffice. Mixed, forked, oversized or unreadable headers take
-// the normal transactional replay path.
+// Upgrade a clean single-thread rollout using its first header. Replaying
+// is necessary for v3 child links, old warnings, or ambiguous headers.
 func (s *Store) upgradeMain(ctx context.Context, f *os.File, id string, prev fileState) (bool, error) {
 	var old usage.Cursor
-	if json.Unmarshal([]byte(prev.cursor), &old) != nil || old.Session == "" || old.Fork {
+	if json.Unmarshal([]byte(prev.cursor), &old) != nil || old.Session == "" || old.Fork || prev.issues != 0 {
 		return false, nil
 	}
 	first, err := bufio.NewReaderSize(io.NewSectionReader(f, 0, prev.offset), 128<<10).ReadSlice('\n')
@@ -181,17 +180,28 @@ func (s *Store) upgradeMain(ctx context.Context, f *os.File, id string, prev fil
 		return false, nil
 	}
 	p := usage.Parser{Tool: usage.Codex, Salt: s.salt}
-	if _, err = p.Parse(first); err != nil || !p.Cursor.Start || p.Cursor.Session != old.Session || p.Cursor.RootSession != "" {
+	if _, err = p.Parse(first); err != nil || !p.Cursor.Start || p.Cursor.Session != old.Session ||
+		p.Cursor.RootSession != old.RootSession || (prev.version == 3 && p.Cursor.RootSession != "") {
 		return false, nil
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE files SET version=? WHERE tool='codex' AND file_id=? AND version=3
-        AND NOT EXISTS(SELECT 1 FROM turn_info WHERE tool='codex' AND file_id=? AND session_id<>?)`,
-		parserVersion(usage.Codex), id, id, old.Session)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	n, err := result.RowsAffected()
-	return n == 1, err
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE files SET version=? WHERE tool='codex' AND file_id=? AND version=?
+        AND NOT EXISTS(SELECT 1 FROM turn_info WHERE tool='codex' AND file_id=? AND session_id<>?)`,
+		parserVersion(usage.Codex), id, prev.version, id, old.Session)
+	if err != nil {
+		return false, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	if err := saveOrigin(ctx, tx, id, &p); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) error {
@@ -219,7 +229,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 	}
 	plain := !strings.HasSuffix(item.rel, ".zst")
 	version := parserVersion(item.root.Tool)
-	if item.root.Tool == usage.Codex && plain && prev.version == 3 && prev.size == size && prev.modified == item.info.ModTime().UnixNano() && prev.signature == sig {
+	if item.root.Tool == usage.Codex && plain && (prev.version == 3 || prev.version == 4) && prev.size == size && prev.modified == item.info.ModTime().UnixNano() && prev.signature == sig {
 		if done, err := s.upgradeMain(ctx, f, item.id, prev); err != nil || done {
 			return err
 		}
@@ -269,16 +279,33 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 	}
 	defer group.Close()
 	var registered string
-	n, err := readLines(ctx, stream, !plain, func(line []byte) error {
-		if line == nil {
+	var notes Notes
+	n, err := readLines(ctx, stream, !plain, func(line []byte, oversized bool) error {
+		if oversized {
 			parser.Cursor.Window = nil
-			issues++
+			if knownNonUsage(tool, line) {
+				notes.NonUsage++
+			} else {
+				issues++
+			}
 			return nil
 		}
 		e, err := parser.Parse(line)
 		if err != nil {
-			issues++
+			switch err {
+			case usage.ErrForkBaseline:
+				notes.ForkBases++
+			case usage.ErrCounterReset:
+				notes.Resets++
+			default:
+				issues++
+			}
 			return nil
+		}
+		if parser.Origin != nil {
+			if err := saveOrigin(ctx, tx, item.id, &parser); err != nil {
+				return err
+			}
 		}
 		var boundary usage.Boundary
 		switch {
@@ -318,6 +345,11 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 	if err != nil {
 		return err
 	}
+	if notes != (Notes{}) {
+		if _, err = tx.ExecContext(ctx, addNotes, tool, item.id, notes.ForkBases, notes.Resets, notes.NonUsage); err != nil {
+			return err
+		}
+	}
 	offset += n
 	if !plain {
 		offset = size
@@ -345,8 +377,9 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 }
 
 // A partial last line of a live file remains pending until the next append.
-// Bound memory even when a transcript contains large inline binary data.
-func readLines(ctx context.Context, stream io.Reader, sealed bool, visit func([]byte) error) (int64, error) {
+// For oversized records the visitor receives a short prefix, never a
+// parseable record. Keep the same memory cap for inline binary data.
+func readLines(ctx context.Context, stream io.Reader, sealed bool, visit func(line []byte, oversized bool) error) (int64, error) {
 	r := bufio.NewReaderSize(stream, 128<<10)
 	var offset, n int64
 	var scratch []byte
@@ -369,15 +402,16 @@ func readLines(ctx context.Context, stream io.Reader, sealed bool, visit func([]
 			return offset, nil
 		}
 		line := fragment
-		if n > maxLine {
-			line = nil
+		oversized := n > maxLine
+		if oversized {
+			line = scratch[:min(2048, len(scratch))]
 		} else if len(scratch) > 0 {
 			line = append(scratch, fragment...)
 		}
-		if err == io.EOF && !sealed && !json.Valid(line) {
+		if err == io.EOF && !sealed && (oversized || !json.Valid(line)) {
 			return offset, nil
 		}
-		if err := visit(line); err != nil {
+		if err := visit(line, oversized); err != nil {
 			return offset, err
 		}
 		offset += n

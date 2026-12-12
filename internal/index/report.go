@@ -108,6 +108,7 @@ type timedSample struct {
 type reportCache struct {
 	day      time.Time
 	activity usage.ActivityBuilder
+	origins  map[string]usage.Project
 	turns    map[string]*turnSummary
 	recent   []timedSample
 	last     time.Time
@@ -116,6 +117,12 @@ type reportCache struct {
 // Only aggregates and short-lived trend samples are kept in memory. Group
 // by the opaque turn key, which already includes the tool and session.
 func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, changed map[string]bool) error {
+	if changed == nil || changed["@origins"] {
+		if err := c.readOrigins(ctx, tx); err != nil {
+			return err
+		}
+		delete(changed, "@origins")
+	}
 	query := samples
 	if changed == nil {
 		c.turns = make(map[string]*turnSummary)
@@ -208,6 +215,12 @@ func addBucket[K comparable](rows []usage.Bucket, indices map[K]int, k K, v usag
 // Freeze a new view without changing anything the UI may still be reading.
 func (c *reportCache) snapshot() Reports {
 	out := Reports{Activity: c.activity.Build()}
+	for i := range out.Activity.Sessions {
+		s := &out.Activity.Sessions[i]
+		if home, ok := c.origins[s.ID]; ok {
+			s.Home = home
+		}
+	}
 	indices := make(map[bucketKey]int)
 	for _, r := range c.recent {
 		if r.sample.At <= c.last.UnixMilli() {

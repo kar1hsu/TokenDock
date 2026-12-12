@@ -41,13 +41,15 @@ func (m Metrics) Consumption() (float64, bool) {
 }
 
 type Answer struct {
-	ID string
+	ID     string
+	Models []string // distinct foreground models, never duplicated by timing records
 	Metrics
 }
 
 type Session struct {
 	ID   string
 	Tool Tool
+	Home Project // single navigation group, independent of per-event attribution
 	Metrics
 	Answers           []Answer // newest activity first
 	BackgroundThreads int
@@ -131,7 +133,25 @@ type answerKey struct {
 
 type activityEntry struct {
 	Metrics
+	models                  []string
+	firstProject            projectHint
 	start, finish, duration int64
+}
+
+// Old files may have usage but no session header. Keep the first known
+// foreground project, independent of arrival order and map iteration.
+type projectHint struct {
+	project Project
+	at      int64
+}
+
+func (h *projectHint) add(project Project, at int64) {
+	if project.ID == "" || project.ID == "unknown" || project.ID == "mixed" {
+		return
+	}
+	if h.project.ID == "" || at < h.at || at == h.at && project.ID < h.project.ID {
+		h.project, h.at = project, at
+	}
 }
 
 type backgroundEntry struct {
@@ -179,6 +199,10 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 	}
 	m.Rate.add(sample)
 	m.note(sample.At, sample.At, sample.Model, sample.Project)
+	m.firstProject.add(sample.Project, sample.At)
+	if model := sample.Model; model != "" && model != "未知模型" && !slices.Contains(m.models, model) {
+		m.models = append(m.models, model)
+	}
 	if clock.Start > 0 && (m.start == 0 || clock.Start < m.start) {
 		m.start = clock.Start
 	}
@@ -263,8 +287,12 @@ func (b *ActivityBuilder) Build() *Activity {
 		part.combine(entry.Metrics)
 		extras[key] = part
 	}
+	firstProjects := make(map[string]projectHint, len(sessions))
 	for k, entry := range b.turns {
 		s := sessionFor(k)
+		home := firstProjects[s.ID]
+		home.add(entry.firstProject.project, entry.firstProject.at)
+		firstProjects[s.ID] = home
 		m := entry.Metrics
 		if k.turn == "" || k.turn == k.session {
 			m.Unassigned = m.Responses
@@ -291,7 +319,9 @@ func (b *ActivityBuilder) Build() *Activity {
 				m.MeasuredTokens = m.Total()
 				m.Measured = 1
 			}
-			s.Answers = append(s.Answers, Answer{ID: k.turn, Metrics: m})
+			models := slices.Clone(entry.models)
+			slices.Sort(models)
+			s.Answers = append(s.Answers, Answer{ID: k.turn, Models: models, Metrics: m})
 		}
 		s.combine(m)
 	}
@@ -307,6 +337,10 @@ func (b *ActivityBuilder) Build() *Activity {
 		s.combine(part)
 	}
 	for _, s := range sessions {
+		s.Home = firstProjects[s.ID].project
+		if s.Home.ID == "" {
+			s.Home = Project{ID: "unknown", Name: "未归属项目"}
+		}
 		slices.SortFunc(s.Answers, func(x, y Answer) int {
 			if n := cmp.Compare(y.Last, x.Last); n != 0 {
 				return n

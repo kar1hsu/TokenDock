@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"maps"
 	"runtime"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.2.1"
+const Version = "0.3.0"
 const (
 	overview = iota
 	trends
@@ -39,13 +40,15 @@ type view struct {
 	hideSpeed            *ui.Signal[bool]
 	toggleSpeed          func()
 	focus, sampleFocus   *ui.Signal[usage.Focus]
+	openProjects         *ui.Signal[map[string]bool]
 	onFocus              func(usage.Scope, usage.Scope)
 }
 
 func newView() *view {
 	v := &view{
-		hideSpeed: ui.NewSignal(false),
-		focus:     ui.NewSignal(usage.Focus{}), sampleFocus: ui.NewSignal(usage.Focus{}),
+		openProjects: ui.NewSignalFunc(map[string]bool{}, maps.Equal[map[string]bool, map[string]bool]),
+		hideSpeed:    ui.NewSignal(false),
+		focus:        ui.NewSignal(usage.Focus{}), sampleFocus: ui.NewSignal(usage.Focus{}),
 		live: ui.NewSignal[*monitor.Snapshot](nil), preview: ui.NewSignal[*monitor.Snapshot](nil),
 		page: ui.NewSignal(overview), period: ui.NewSignal(livePeriod), tool: ui.NewSignal("全部工具"), model: ui.NewSignal("全部模型"), project: ui.NewSignal("全部项目"),
 		confirm: ui.NewSignal(usage.Tool("")), editing: ui.NewSignal(""), aliasText: ui.NewSignal(""), errorText: ui.NewSignal(""),

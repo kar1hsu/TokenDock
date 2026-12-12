@@ -9,7 +9,11 @@ import (
 )
 
 // Errors returned to callers contain no bytes from the original input.
-var ErrIncomplete = errors.New("incomplete or unsupported usage record")
+var (
+	ErrIncomplete   = errors.New("incomplete or unsupported usage record")
+	ErrForkBaseline = errors.New("inherited Codex counter baseline")
+	ErrCounterReset = errors.New("Codex counter decreased")
+)
 
 type tokens struct {
 	Input      *int64 `json:"input_tokens"`
@@ -80,6 +84,7 @@ func timestamp(s string) int64 {
 }
 
 func (p *Parser) Parse(line []byte) (*Event, error) {
+	p.Origin = nil
 	p.Timing = nil
 	p.Message = nil
 	p.Boundary = nil
@@ -155,6 +160,9 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		}
 		c.RootSession = p.codexRoot(line)
 		c.Project = p.project(v.CWD)
+		if c.RootSession == "" {
+			p.setOrigin(v.CWD, false)
+		}
 		c.Fork = v.Fork != ""
 		c.Start = !c.Fork
 		return nil, nil
@@ -248,15 +256,23 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	delta := total
 	prev := c.Previous
 	c.Previous = &total
+	if at == 0 {
+		return nil, ErrIncomplete
+	}
 	if prev != nil {
 		delta = total.minus(*prev)
-	} else if !c.Start || c.Fork {
+		if delta.Input < 0 || delta.Output < 0 {
+			return nil, ErrCounterReset
+		}
+	} else if c.Fork {
+		return nil, ErrForkBaseline
+	} else if !c.Start {
 		// Never assign an inherited balance to a new turn or date.
-		if last, known := v.Info.Last.counts(Codex); c.Fork || !known || last.Input != total.Input || last.Output != total.Output {
+		if last, known := v.Info.Last.counts(Codex); !known || last.Input != total.Input || last.Output != total.Output {
 			return nil, ErrIncomplete
 		}
 	}
-	if !valid(delta) || at == 0 {
+	if !valid(delta) {
 		return nil, ErrIncomplete
 	}
 	if delta.Total() == 0 {
@@ -275,6 +291,18 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 }
 
 func (p *Parser) claude(line []byte) (*Event, error) {
+	if bytes.Contains(line, []byte("relocatedCwd")) {
+		var move struct {
+			Type    string `json:"type"`
+			Session string `json:"sessionId"`
+			CWD     string `json:"relocatedCwd"`
+		}
+		if json.Unmarshal(line, &move) == nil && move.Type == "relocated" {
+			p.claudeSession(move.Session)
+			p.setOrigin(move.CWD, true)
+			return nil, nil
+		}
+	}
 	if bytes.Contains(line, []byte(`"user"`)) && p.claudePrompt(line) {
 		return nil, nil
 	}
@@ -324,6 +352,7 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 	}
 	if l.CWD != "" {
 		p.Cursor.Project = p.project(l.CWD)
+		p.setOrigin(l.CWD, false)
 	}
 	e := p.event(at, Digest(p.Salt, "message", id), count)
 	e.Model = modelName(m.Model)
@@ -362,6 +391,7 @@ func (p *Parser) gravity(line []byte) (*Event, error) {
 		l.At = l.Timestamp
 	}
 	if l.Type == "USER_INPUT" {
+		p.setOrigin(l.CWD, false)
 		p.Cursor.Turn = ""
 		if l.Step != nil && *l.Step >= 0 && p.Cursor.Session != "" {
 			p.Cursor.Turn = Digest(p.Salt, p.Cursor.Session, "user_input", strconv.FormatInt(*l.Step, 10))
@@ -389,6 +419,7 @@ func (p *Parser) gravity(line []byte) (*Event, error) {
 		return nil, ErrIncomplete
 	}
 	e := p.event(at, Digest(p.Salt, "step", p.Cursor.Session, strconv.FormatInt(*l.Step, 10)), count)
+	p.setOrigin(l.CWD, false)
 	e.Project = p.project(l.CWD)
 	e.Model = modelName(l.Model)
 	if l.Total != nil || l.CacheRead != nil {

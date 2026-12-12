@@ -61,7 +61,8 @@ func TestOverviewAndTrayUseSharedQuestion(t *testing.T) {
 		t.Fatal("scope not saved")
 	}
 	other := d.Activity.Sessions[1]
-	tap(t, main, "会话 "+sessionTitle(&other)+" "+localStamp(other.Last))
+	tap(t, main, "展开项目 "+sessionTitle(&other))
+	tap(t, main, "会话 "+sessionTitle(&other)+" "+other.Tool.Name()+" "+localStamp(other.Last))
 	expect(usage.Conversation, other.Total())
 	chosen := other.Answers[2]
 	tap(t, main, answerLabel(chosen))
@@ -314,7 +315,7 @@ func TestBackgroundSubtotalAndSameNameSelection(t *testing.T) {
 	}
 	snapshot(t, "background-small", screen.Image())
 	snapshot(t, "background-tray", panel.Image())
-	tap(t, screen, "会话 TokenDock "+tags[1].tag+" "+localStamp(tags[1].Last))
+	tap(t, screen, "会话 TokenDock "+tags[1].tag+" Codex "+localStamp(tags[1].Last))
 	panel.Frame()
 	if v.focus.Peek().Session != tags[1].ID || panel.HasText("其中后台") || screen.HasText("其中后台") {
 		t.Fatal("mixed independent sessions")
@@ -324,4 +325,121 @@ func TestBackgroundSubtotalAndSameNameSelection(t *testing.T) {
 	if !screen.HasText("500") || !panel.HasText("500") || !screen.HasText("2 个会话   ·   2 次问答   ·   已开启来源") {
 		t.Fatal("global totals", screen.Texts())
 	}
+}
+
+func TestGroupedSessionNavigationAndModels(t *testing.T) {
+	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	d := demo(now)
+	var b usage.ActivityBuilder
+	add := func(tool usage.Tool, thread, turn, project, model string, ago int) {
+		at := now.Add(-time.Duration(ago) * time.Minute).UnixMilli()
+		p := usage.Project{ID: project, Name: project}
+		if project == "same-name" {
+			p.Name = "Studio"
+		}
+		b.Add(thread, usage.Boundary{Turn: turn, End: at, Duration: 6000}, usage.Sample{
+			Record: usage.Record{Tool: tool, At: at, Project: p, Model: model, Counts: usage.Counts{Input: 1200, Output: 55}}})
+	}
+	add(usage.Codex, "c1", "q1", "Studio", "primary", 3)
+	add(usage.Codex, "c1", "q2", "Other", "later", 1)
+	add(usage.Claude, "c2", "q1", "Studio", "claude", 2)
+	add(usage.Codex, "c3", "q1", "same-name", "primary", 4)
+	add(usage.Gravity, "g1", "q1", "", "alpha", 0)
+	add(usage.Gravity, "g1", "q1", "", "beta", 0)
+	d.Activity = b.Build()
+	tree := groupSessions(d.Activity)
+	if len(tree.groups) != 3 || len(tree.groups[0].rows) != 2 || tree.groups[0].rows[0].Tool != usage.Codex || tree.groups[0].rows[1].Tool != usage.Claude || tree.groups[1].title == tree.groups[0].title || tree.groups[2].title != "未归属项目" {
+		t.Fatal("wrong group order, identity or grouping")
+	}
+	v := newView()
+	v.apply(d)
+	tt := ui.NewTester(v.main, 1040, 712)
+	if tt.HasText("多个模型") || tt.HasText("多个项目") || !tt.HasText("+1") || !tt.HasText("未归属项目 · 第 1 问") || !tt.HasText("alpha") || !strings.Contains(strings.Join(tt.Texts(), " "), "alpha / beta") {
+		t.Fatal("missing per-question models", tt.Texts())
+	}
+	tap(t, tt, "收起项目 未归属项目")
+	title := tree.groups[0].title
+	tap(t, tt, "展开项目 "+title)
+	tap(t, tt, "会话 "+title+" Codex 12/12 17:20")
+	if !tt.HasText("Studio · 2 次问答") || !tt.HasText("primary") || !tt.HasText("later") {
+		t.Fatal(tt.Texts())
+	}
+	tap(t, tt, answerLabel(tree.groups[0].rows[0].Answers[0]))
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "later   ·   Other") {
+		t.Fatal("missing individual directory", tt.Texts())
+	}
+	pin := v.focus.Peek()
+	tap(t, tt, "用量趋势")
+	tap(t, tt, "用量总览")
+	next := *d
+	next.Activity = b.Build()
+	v.apply(&next)
+	tt.Frame()
+	if v.focus.Peek() != pin {
+		t.Fatal("refresh changed selection")
+	}
+	if _, ok := tt.Find("展开项目 未归属项目"); !ok {
+		t.Fatal("manual collapse lost")
+	}
+	if _, ok := tt.Find("收起项目 " + title); !ok {
+		t.Fatal("manual expansion lost")
+	}
+	tap(t, tt, "回到最新")
+	if _, ok := tt.Find("收起项目 未归属项目"); !ok || !tt.HasText("+1") {
+		t.Fatal("could not return to hidden session")
+	}
+}
+
+func TestSourceNotesExplainSkippedBaselines(t *testing.T) {
+	d := demo(time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local))
+	src := d.Sources[usage.Codex]
+	src.ForkBases, src.Resets, src.NonUsage = 3, 2, 12
+	d.Sources[usage.Codex] = src
+	v := newView()
+	v.apply(d)
+	v.navigate(sources)
+	screen := ui.NewTester(v.main, 1040, 712)
+	notes, details := sourceNotes(src)
+	if !screen.HasText(notes) || !strings.Contains(details, "差额无法确认") || screen.HasText("部分数据") {
+		t.Fatal("baselines flagged as broken records", screen.Texts())
+	}
+	snapshot(t, "source-notes", screen.Image())
+	src.Issues = 4
+	if status, _ := statusOf(src); status != "4 条记录无法核算" {
+		t.Fatal(status)
+	}
+	d.Sources[usage.Codex] = src
+	if coverage(d, usage.Report{}, "") == "" {
+		t.Fatal("real error was hidden")
+	}
+}
+
+func TestReturnToLatestRevealsLastUnknownGroup(t *testing.T) {
+	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	d := demo(now)
+	var b usage.ActivityBuilder
+	for i := range 40 {
+		id := fmt.Sprintf("Repo %02d", i)
+		b.Add(id, usage.Boundary{Turn: "one"}, usage.Sample{Record: usage.Record{Tool: usage.Codex, At: now.Add(-time.Duration(i+1) * time.Minute).UnixMilli(), Project: usage.Project{ID: id, Name: id}, Counts: usage.Counts{Input: 30}}})
+	}
+	b.Add("newest", usage.Boundary{Turn: "one"}, usage.Sample{Record: usage.Record{Tool: usage.Gravity, At: now.UnixMilli(), Counts: usage.Counts{Input: 55}}})
+	d.Activity = b.Build()
+	v := newView()
+	v.apply(d)
+	tt := ui.NewTester(v.main, 1040, 712)
+	latest := "会话 未归属项目 Antigravity 12/12 17:21"
+	visible := func() {
+		t.Helper()
+		tt.Frame()
+		if r, ok := tt.Find(latest); !ok || r.Y < 116 || r.Y+r.H > 710 {
+			t.Fatalf("latest row outside visible area %+v", r)
+		}
+	}
+	visible()
+	tap(t, tt, "收起项目 未归属项目")
+	tt.Scroll(ui.Point{X: 124, Y: 452}, 0, -3000)
+	tap(t, tt, "展开项目 Repo 00")
+	tap(t, tt, "会话 Repo 00 Codex 12/12 17:20")
+	tap(t, tt, "回到最新")
+	visible()
 }

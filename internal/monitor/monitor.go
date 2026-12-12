@@ -63,6 +63,15 @@ func (s *Snapshot) HasSources() bool {
 	return false
 }
 
+func (s *Snapshot) Regrouping() bool {
+	for _, src := range s.Sources {
+		if src.NeedsRegroup && src.Busy {
+			return true
+		}
+	}
+	return false
+}
+
 type Watcher func(context.Context, index.Root, func())
 
 type Worker struct {
@@ -167,11 +176,16 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		}
 		// Do not flash the previous version's per-thread answers or speed
 		// on launch. The first scan publishes the regrouped view.
-		if src := w.state.Sources[usage.Codex]; src.Enabled && src.NeedsRegroup {
-			src.Busy = true
-			w.state.Sources[usage.Codex] = src
-		} else if err = w.load(ctx); err != nil {
-			return err
+		for tool, src := range w.state.Sources {
+			if src.Enabled && src.NeedsRegroup {
+				src.Busy = true
+				w.state.Sources[tool] = src
+			}
+		}
+		if !w.state.Regrouping() {
+			if err = w.load(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	w.state.Time = time.Now()
@@ -239,7 +253,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 			if time.Since(lastPublish) < 350*time.Millisecond && !(manual && p.Done == 0) {
 				return
 			}
-			if !src.NeedsRegroup && p.Changed > 0 && time.Since(lastRead) > 3*time.Second {
+			if !w.state.Regrouping() && p.Changed > 0 && time.Since(lastRead) > 3*time.Second {
 				_ = w.load(ctx)
 				lastRead = time.Now()
 			}

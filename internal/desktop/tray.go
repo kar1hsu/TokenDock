@@ -44,8 +44,8 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 		return menu, "TokenDock · 请开启数据来源"
 	}
 	if snap.Activity == nil || len(snap.Activity.Sessions) == 0 {
-		if src := snap.Sources[usage.Codex]; src.NeedsRegroup && src.Busy {
-			return menu, "TokenDock · 正在整理 Codex 会话"
+		if snap.Regrouping() {
+			return menu, "TokenDock · 正在整理项目与会话"
 		}
 		return menu, "TokenDock · 暂无可核算记录"
 	}
@@ -119,8 +119,8 @@ func (v *view) panel() {
 					hint := "在数据来源中开启本地统计"
 					if d != nil && d.HasSources() {
 						hint = "可在数据来源中检查日志状态"
-						if src := d.Sources[usage.Codex]; src.NeedsRegroup && src.Busy {
-							title, hint = "正在整理 Codex 会话", "完成后会自动显示统计"
+						if d.Regrouping() {
+							title, hint = "正在整理项目与会话", "完成后会自动显示统计"
 						}
 					}
 					word(title, 14, s.Semibold, ink)

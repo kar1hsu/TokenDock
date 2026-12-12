@@ -67,6 +67,7 @@ var (
 	inIcon       = glyph("M18 6L6 18M6 6V18H18")
 	cacheIcon    = glyph("M19 7L12 3L5 7V17L12 21L19 17Z M5 7L12 11L19 7M12 11V21")
 	chevron      = glyph("M9 5L16 12L9 19")
+	expandedIcon = glyph("M5 9L12 16L19 9")
 	eyeIcon      = glyph("M2 12Q12 -3 22 12Q12 27 2 12Z M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12")
 	exitIcon     = glyph("M12 2V12 M6 5.5A9 9 0 1 0 18 5.5")
 	lockIcon     = glyph("M5 10H19V21H5Z M8 10V7A4 4 0 0 1 16 7V10 M12 14V17")

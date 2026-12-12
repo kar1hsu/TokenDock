@@ -9,9 +9,11 @@
 | 入口 | 展示的信息 |
 | --- | --- |
 | 菜单栏或托盘 | 默认跟随最近一次问答。macOS 双行显示生成、消耗速度，缺问答耗时则显示实际用量并标明 `tok`。Windows 使用图标和悬停提示。浮窗可切单次问答、当前会话和全局。 |
-| 总览 | 左侧会话列表与右侧按问明细共享选择。相邻问答按序号比较[两种速度和用量](usage-sources.md#速度口径)。仅持久化显示范围。 |
-| 趋势、模型和项目 | 固定到本地整分钟的 15 个点，当前分钟单独标明。另有今日、近 7 天和近 30 天用量，支持按工具、模型和项目筛选。 |
-| 数据来源 | 用户可以启用、暂停或清除单个来源。首次导入显示进度，旧版会话归组升级完成后再显示结果。计时缺失显示原因，分钟趋势的空闲零线只用于展示。 |
+| 总览 | 按项目展开跨工具会话，每一问显示使用的模型。目录变化不拆分会话。相邻问答按序号比较[两种速度和用量](usage-sources.md#速度口径)。仅持久化显示范围。 |
+| 趋势、模型和项目 | 固定到本地整分钟的 15 个点，当前分钟单独标明。另有今日、近 7 天和近 30 天用量，支持按工具、模型和项目筛选。实时生成曲线在空闲时归零，缺计时处以空心点连接，展示值不参与测速。 |
+| 数据来源 | 用户可以启用、暂停或清除单个来源。首次导入显示进度，旧版会话归组升级完成后再显示结果。分别说明分叉起点、计数回退、超长非用量事件与无法核算的记录。 |
+
+项目分组参考 [CC Switch 的目录分组逻辑](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src/components/sessions/utils.ts#L218-L281)。只使用授权日志中的结构化元数据，目录摘要和用户别名决定分组，会话与问答标识决定去重和用量。详见[项目与会话](usage-sources.md#项目与会话)。
 
 交互参考 [AgentPulse 的用量中心](https://github.com/AtoposAC/AgentPulse)、[TokenDock-MacOS 的菜单栏卡片](https://github.com/tyeom/TokenDock-MacOS) 和 [TokenDock 的 Windows 小组件](https://github.com/tyeom/TokenDock)。macOS 双行读数参考 [Stats 的速度组件](https://github.com/exelban/stats/blob/d3677f1abfeaf809d52c70f31d337f8161b9eaa1/Kit/Widgets/Speed.swift)。应用不安装 Hook、不读取登录凭据、不主动查询套餐。
 

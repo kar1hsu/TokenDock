@@ -7,6 +7,12 @@ package index
 // a new global deduplication pass, indicated by '*'.
 const reportTracking = `
 CREATE TEMP TABLE IF NOT EXISTS report_changes(id TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TEMP TRIGGER IF NOT EXISTS added_origin AFTER INSERT ON session_projects BEGIN
+  INSERT INTO report_changes VALUES('@origins') ON CONFLICT DO NOTHING;
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS moved_origin AFTER UPDATE ON session_projects BEGIN
+  INSERT INTO report_changes VALUES('@origins') ON CONFLICT DO NOTHING;
+END;
 CREATE TEMP TRIGGER IF NOT EXISTS new_turn AFTER INSERT ON turn_info BEGIN
   INSERT INTO report_changes VALUES(NEW.turn_id) ON CONFLICT DO NOTHING;
 END;
