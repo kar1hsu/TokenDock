@@ -18,6 +18,7 @@ type Rate struct {
 	Counts
 	Responses, Timed int
 	FromMessages     bool
+	Partial          bool
 	generated, ms    int64
 }
 
@@ -43,6 +44,7 @@ func (r *Rate) add(v Sample) {
 		return
 	}
 	r.Counts = r.Counts.Plus(v.Counts)
+	r.Partial = r.Partial || v.Partial
 	r.Responses++
 	if !r.FromMessages && !v.Partial && v.GenerationMS > 0 && v.Output > 1 {
 		r.Timed++

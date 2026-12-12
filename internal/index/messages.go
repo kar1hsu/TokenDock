@@ -18,6 +18,15 @@ const putTurn = `INSERT INTO turn_info(tool,file_id,turn_id,session_id,started,f
     duration=CASE WHEN excluded.duration>0 AND excluded.finished>=turn_info.finished
                   THEN excluded.duration ELSE turn_info.duration END`
 
+// Empty means the root turn has not arrived. Conflicting links become
+// NULL and stay unassigned until the file is replaced. putTurn always
+// runs first so the incremental report also replays late links.
+const putLink = `INSERT INTO turn_links(tool,file_id,turn_id,root_session,root_turn)
+    VALUES('codex',?,?,?,?)
+    ON CONFLICT(tool,file_id,turn_id) DO UPDATE SET
+    root_turn=CASE WHEN turn_links.root_turn='' THEN excluded.root_turn ELSE NULL END
+    WHERE excluded.root_turn<>'' AND turn_links.root_turn<>excluded.root_turn`
+
 func saveMessage(ctx context.Context, tx *sql.Tx, fileID string, m *usage.MessageTiming) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO message_times
 		(tool,file_id,message_id,turn_id,at,elapsed_ms,content_tokens,model,project_id,project_name)

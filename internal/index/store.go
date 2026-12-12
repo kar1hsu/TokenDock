@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS turn_info(
  PRIMARY KEY(tool,file_id,turn_id),
  FOREIGN KEY(tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS turn_links(
+ tool TEXT NOT NULL, file_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+ root_session TEXT NOT NULL, root_turn TEXT,
+ PRIMARY KEY(tool,file_id,turn_id),
+ FOREIGN KEY(tool,file_id,turn_id) REFERENCES turn_info(tool,file_id,turn_id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS links_by_turn ON turn_links(turn_id);
 CREATE TABLE IF NOT EXISTS message_times(
  tool TEXT NOT NULL, file_id TEXT NOT NULL, message_id TEXT NOT NULL, turn_id TEXT NOT NULL, at INTEGER NOT NULL,
  elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>0), content_tokens INTEGER NOT NULL CHECK(content_tokens>0),
@@ -85,6 +92,7 @@ type Status struct {
 	Updated             int64
 	Files, Issues       int
 	LastEvent           int64
+	NeedsRegroup        bool
 }
 
 func Open(dir, home string) (*Store, error) {
@@ -133,8 +141,9 @@ func (s *Store) Status(ctx context.Context, tool usage.Tool) (Status, error) {
 	err := s.db.QueryRowContext(ctx, `SELECT enabled,folder,updated,
         (SELECT COUNT(*) FROM files WHERE tool=s.tool),
         (SELECT COALESCE(SUM(issues),0) FROM files WHERE tool=s.tool),
-        (SELECT COALESCE(MAX(at),0) FROM events WHERE tool=s.tool)
-        FROM sources s WHERE tool=?`, tool).Scan(&st.Enabled, &st.Folder, &st.Updated, &st.Files, &st.Issues, &st.LastEvent)
+        (SELECT COALESCE(MAX(at),0) FROM events WHERE tool=s.tool),
+        s.tool='codex' AND EXISTS(SELECT 1 FROM files WHERE tool=s.tool AND version<?)
+        FROM sources s WHERE tool=?`, parserVersion(usage.Codex), tool).Scan(&st.Enabled, &st.Folder, &st.Updated, &st.Files, &st.Issues, &st.LastEvent, &st.NeedsRegroup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}

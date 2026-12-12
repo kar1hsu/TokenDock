@@ -21,6 +21,7 @@ notice() {
 {
     printf 'TokenDock | Third-party software notices\n'
     printf 'This collection includes the upstream notices supplied with the listed modules.\n'
+    notice 'Third-party application icons' internal/desktop/icons/NOTICE.txt
     notice "Go $(go env GOVERSION) / LICENSE" "$goroot/LICENSE"
     notice 'Go / PATENTS' "$goroot/PATENTS"
     while IFS=$'\t' read -r name dir; do

@@ -179,11 +179,18 @@ func usageHint(m usage.Metrics) string {
 	return fmt.Sprintf("%d 次有计时的问答，共 %s tokens，合计耗时 %s。包含工具执行，不计问答之间的空闲。", m.Measured, number(m.MeasuredTokens), durationText(m.DurationMS))
 }
 
+func backgroundHint(m usage.Metrics) string {
+	if m.BackgroundTokens == 0 {
+		return ""
+	}
+	return "\n其中后台任务 " + number(m.BackgroundTokens) + " tokens，已计入总量。后台耗时不参与测速。"
+}
+
 func genHint(m usage.Metrics) string {
 	if m.Timed == 0 {
 		return "缺少回复生成时长，无法计算生成速度。工具执行时间不计入生成速度。"
 	}
-	return fmt.Sprintf("按 %d 条可计时回复的生成时长加权估算。", m.Timed)
+	return fmt.Sprintf("按 %d 条可计时回复的生成时长加权估算。", m.Timed) + backgroundHint(m)
 }
 
 func focusTitle(x usage.Selection) string {
@@ -235,6 +242,15 @@ func exampleActivity(d *monitor.Snapshot) *usage.Activity {
 		if r.Tool != usage.Gravity {
 			clock.Duration = ms
 			clock.End = r.At
+		}
+		if r.Tool == usage.Codex && r.MessageTokens == 0 {
+			// Split out a review already included in the demo's recorded
+			// spend, keeping the trend and activity totals identical.
+			review := r
+			review.Counts = usage.Counts{Input: r.Input / 10, Output: r.Output / 10}
+			r.Input -= review.Input
+			r.Output -= review.Output
+			b.Add("review-"+r.Project.ID, usage.Boundary{Turn: "review-" + clock.Turn, RootSession: r.Project.ID, RootTurn: clock.Turn}, review)
 		}
 		b.Add(r.Project.ID, clock, r)
 	}

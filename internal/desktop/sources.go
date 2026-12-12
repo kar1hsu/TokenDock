@@ -29,6 +29,8 @@ func statusOf(src monitor.Source) (string, s.Color) {
 		return "未开启", muted
 	case !src.Enabled:
 		return "已暂停", muted
+	case src.Busy && src.NeedsRegroup:
+		return "正在整理会话", accent
 	case src.Busy:
 		return fmt.Sprintf("正在读取 %d / %d", src.Done, src.Total), accent
 	case src.Skipped > 0:
@@ -89,7 +91,7 @@ func (v *view) sourcePage() {
 }
 func (v *view) sourceRow(tool usage.Tool, src monitor.Source) {
 	ui.Row().Style(row, s.Padding(22, 2), s.Gap(18), s.NoShrink(true)).Children(func() {
-		toolIcon(tool, 35)
+		toolIcon(tool, 40)
 		ui.Column().Style(grow, s.Gap(6)).Children(func() {
 			ui.Row().Style(row, s.Gap(10)).Children(func() {
 				word(tool.Name(), 15, s.Semibold, ink)

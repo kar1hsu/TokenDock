@@ -2,6 +2,23 @@ TokenDock | Third-party software notices
 This collection includes the upstream notices supplied with the listed modules.
 
 ============================================================
+Third-party application icons
+
+The following application icons identify supported sources in TokenDock.
+They belong to their respective owners. TokenDock is independent and does
+not claim endorsement by these companies.
+
+OpenAI Codex (codex.png)
+    ChatGPT for macOS 26.1209.22210, icon-codex-light.png
+Anthropic Claude (claude.png, used for Claude Code)
+    Claude for macOS 19.9903.1, electron.icns, ic08
+Google Antigravity (antigravity.png)
+    Antigravity for macOS 2.40.0, icon.icns, ic08
+
+The software licenses below do not grant rights to these icons.
+
+
+============================================================
 Go go1.27.3 / LICENSE
 
 Copyright 2009 The Go Authors.

@@ -5,8 +5,52 @@ import "encoding/json"
 // Boundary is the clock of a question including tool calls. It never
 // supplies the generation clock, which belongs to individual messages.
 type Boundary struct {
-	Turn                 string
-	Start, End, Duration int64
+	Turn                  string
+	RootSession, RootTurn string // salted keys, separate from the thread's own clock
+	Start, End, Duration  int64
+}
+
+// Codex writes session_meta.id per thread. Keep that key for accounting,
+// including legacy deltas, even when the UI groups it under another thread.
+// A fork is a history source, not evidence of a background task.
+func (p *Parser) codexRoot(line []byte) string {
+	var header struct {
+		Payload struct {
+			Session string          `json:"session_id"`
+			Parent  string          `json:"parent_thread_id"`
+			Kind    string          `json:"thread_source"`
+			Source  json.RawMessage `json:"source"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &header) != nil {
+		return ""
+	}
+	v := header.Payload
+	if v.Parent == "" && len(v.Source) > 0 && v.Source[0] == '{' {
+		// Older clients nested the parent under the subagent source.
+		var source struct {
+			Subagent struct {
+				Spawn struct {
+					Parent string `json:"parent_thread_id"`
+				} `json:"thread_spawn"`
+			} `json:"subagent"`
+		}
+		if json.Unmarshal(v.Source, &source) == nil {
+			v.Parent = source.Subagent.Spawn.Parent
+		}
+	}
+	if v.Parent == "" && v.Kind != "guardian_review" && v.Kind != "subagent" {
+		return ""
+	}
+	// The session ID points directly to the root even for nested agents.
+	for _, id := range []string{v.Session, v.Parent} {
+		if id != "" {
+			if key := Digest(p.Salt, "codex", id); key != p.Cursor.Session {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 // A session key in the turn column means there was no reliable question

@@ -34,11 +34,20 @@ func (kind speedKind) unit() string {
 	return "tok"
 }
 
-func (kind speedKind) value(r usage.Rate) (float64, bool) {
+// Idle minutes sit on the baseline of the live chart only. They never
+// become timing samples or dilute answer and session speeds.
+func idleMinute(r usage.Rate, monitored bool) bool {
+	return r.Timed == 0 && r.Total() == 0 && !r.Partial && (monitored || r.Responses > 0)
+}
+
+func (kind speedKind) value(r usage.Rate, monitored bool) (float64, bool) {
+	if idleMinute(r, monitored) {
+		return 0, true
+	}
 	if kind == generation {
 		return r.Generation()
 	}
-	return float64(r.Total()), true
+	return float64(r.Total()), r.Responses > 0
 }
 
 func (kind speedKind) text(r usage.Rate, monitored bool) string {
@@ -212,7 +221,7 @@ func speedHeader(r *usage.Rates, monitored bool, pref *ui.Signal[speedKind]) {
 						if kind == generation && (cur.Responses > 0 || sample.Timed > 0) {
 							status := "估算"
 							if ago > 0 {
-								status = minuteName(r.Minute, usage.RatePoints-1-ago)
+								status = "上次 " + minuteName(r.Minute, usage.RatePoints-1-ago)
 							} else if cur.Timed == 0 {
 								status = "未计时"
 							}
@@ -234,17 +243,20 @@ func minuteName(now time.Time, i int) string {
 	return now.Add(time.Duration(i-usage.RatePoints+1) * time.Minute).Format("15:04")
 }
 
-func timingStatus(r usage.Rate) string {
+func timingStatus(r usage.Rate, monitored bool) string {
 	if r.Timed > 0 {
 		return fmt.Sprintf("%d 条计时回复", r.Timed)
+	}
+	if idleMinute(r, monitored) {
+		return "空闲 · 无消耗"
 	}
 	if r.Responses > 0 {
 		return "有用量，缺少生成计时"
 	}
-	return "该分钟没有回复记录"
+	return "来源不可用"
 }
 
-func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates) {
+func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates, monitored bool) {
 	const w, h = 239, 88
 	r := rates.Points[i]
 	left := pt.X + 15
@@ -260,15 +272,17 @@ func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates) {
 		when += " · 累计中"
 	}
 	drawLabel(p, when, box.X+13, box.Y+17, 0, 12, s.Semibold, ink)
-	drawLabel(p, timingStatus(r), box.X+w-13, box.Y+17, 1, 11, s.Regular, muted)
+	drawLabel(p, timingStatus(r, monitored), box.X+w-13, box.Y+17, 1, 11, s.Regular, muted)
 	for j, k := range []speedKind{generation, consumption} {
 		yy := box.Y + 42 + float32(j)*23
 		label := k.label()
-		value := k.text(r, true)
+		value := k.text(r, monitored)
 		if k == generation && r.Timed > 0 {
 			label += " · 估算"
 		}
-		if k == consumption {
+		if idleMinute(r, monitored) {
+			value = "0"
+		} else if k == consumption {
 			value = number(r.Total())
 			if r.Responses == 0 {
 				value = "—"
@@ -282,15 +296,15 @@ func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates) {
 	}
 }
 
-func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.Snapshot) {
+func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.Snapshot, monitored bool) {
 	kind := chartSpeed(r, pref)
 	available := hasRates(r, kind)
 	ui.Row().Style(row, s.Height(23), s.MarginBottom(4), s.NoShrink(true)).Children(func() {
 		title, detail := kind.label()+" · "+kind.unit(), "按整分钟 · 本分钟累计中"
 		if kind == generation && available {
 			for _, p := range r.Points {
-				if p.Timed == 0 {
-					detail = "灰色短线表示无计时 · 本分钟累计中"
+				if _, known := kind.value(p, monitored); !known {
+					detail = "灰色短线表示缺少计时 · 本分钟累计中"
 					break
 				}
 			}
@@ -309,7 +323,7 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 	const n = usage.RatePoints
 	values, known, labels := make([]float64, n), make([]bool, n), make([]string, n)
 	for i, p := range r.Points {
-		values[i], known[i] = kind.value(p)
+		values[i], known[i] = kind.value(p, monitored)
 		ago := n - 1 - i
 		switch ago {
 		case 0:
@@ -319,6 +333,6 @@ func speedTrend(r *usage.Rates, pref speedKind, report usage.Report, d *monitor.
 		}
 	}
 	plot(kind.label()+"趋势", values, known, labels, flame, kind == consumption, kind == generation, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
-		rateTip(p, b, pt, i, r)
+		rateTip(p, b, pt, i, r, monitored)
 	})
 }

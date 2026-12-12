@@ -165,7 +165,12 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		if c.Action == Clear {
 			w.state.Rows, w.state.Aliases = nil, nil
 		}
-		if err = w.load(ctx); err != nil {
+		// Do not flash the previous version's per-thread answers or speed
+		// on launch. The first scan publishes the regrouped view.
+		if src := w.state.Sources[usage.Codex]; src.Enabled && src.NeedsRegroup {
+			src.Busy = true
+			w.state.Sources[usage.Codex] = src
+		} else if err = w.load(ctx); err != nil {
 			return err
 		}
 	}
@@ -234,7 +239,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 			if time.Since(lastPublish) < 350*time.Millisecond && !(manual && p.Done == 0) {
 				return
 			}
-			if p.Changed > 0 && time.Since(lastRead) > 3*time.Second {
+			if !src.NeedsRegroup && p.Changed > 0 && time.Since(lastRead) > 3*time.Second {
 				_ = w.load(ctx)
 				lastRead = time.Now()
 			}

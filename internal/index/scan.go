@@ -16,9 +16,14 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// v3 records question boundaries for every source. Earlier cursors lack
-// these markers, so refresh each authorized file once, transactionally.
-const parserVersion = 3
+// v4 adds parent links for Codex. Other sources keep their v3 cursors.
+func parserVersion(tool usage.Tool) int {
+	if tool == usage.Codex {
+		return 4
+	}
+	return 3
+}
+
 const maxLine = 12 << 20
 
 type Progress struct {
@@ -99,7 +104,7 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 		}
 		prev, exists := old[item.id]
 		delete(old, item.id)
-		if !exists || prev.version != parserVersion || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
+		if !exists || prev.version != parserVersion(t) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
 			if err := s.readFile(ctx, item, prev); err != nil {
 				if ctx.Err() != nil {
 					return p, ctx.Err()
@@ -162,6 +167,33 @@ ON CONFLICT(tool,file_id,event_id) DO UPDATE SET
  reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial
  WHERE (excluded.rank,excluded.at,excluded.output)>=(events.rank,events.at,events.output)`
 
+// Only child threads need new information from the body of a v3 file.
+// For an unchanged, single-thread main rollout the header and existing
+// cursor suffice. Mixed, forked, oversized or unreadable headers take
+// the normal transactional replay path.
+func (s *Store) upgradeMain(ctx context.Context, f *os.File, id string, prev fileState) (bool, error) {
+	var old usage.Cursor
+	if json.Unmarshal([]byte(prev.cursor), &old) != nil || old.Session == "" || old.Fork {
+		return false, nil
+	}
+	first, err := bufio.NewReaderSize(io.NewSectionReader(f, 0, prev.offset), 128<<10).ReadSlice('\n')
+	if err != nil {
+		return false, nil
+	}
+	p := usage.Parser{Tool: usage.Codex, Salt: s.salt}
+	if _, err = p.Parse(first); err != nil || !p.Cursor.Start || p.Cursor.Session != old.Session || p.Cursor.RootSession != "" {
+		return false, nil
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE files SET version=? WHERE tool='codex' AND file_id=? AND version=3
+        AND NOT EXISTS(SELECT 1 FROM turn_info WHERE tool='codex' AND file_id=? AND session_id<>?)`,
+		parserVersion(usage.Codex), id, id, old.Session)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) error {
 	root, err := os.OpenRoot(item.root.Path)
 	if err != nil {
@@ -186,7 +218,13 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		return err
 	}
 	plain := !strings.HasSuffix(item.rel, ".zst")
-	resume := plain && prev.version == parserVersion && size > prev.size && prev.offset <= prev.size && prev.offset >= 0
+	version := parserVersion(item.root.Tool)
+	if item.root.Tool == usage.Codex && plain && prev.version == 3 && prev.size == size && prev.modified == item.info.ModTime().UnixNano() && prev.signature == sig {
+		if done, err := s.upgradeMain(ctx, f, item.id, prev); err != nil || done {
+			return err
+		}
+	}
+	resume := plain && prev.version == version && size > prev.size && prev.offset <= prev.size && prev.offset >= 0
 	parser := usage.Parser{Tool: item.root.Tool, Salt: s.salt, Cursor: usage.Cursor{Session: item.session}}
 	if resume {
 		oldSig, err := prefixSignature(f, prev.size)
@@ -216,7 +254,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		if _, err = tx.ExecContext(ctx, "DELETE FROM files WHERE tool=? AND file_id=?", tool, item.id); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO files VALUES(?,?,0,0,0,X'','{}',0,?)`, tool, item.id, parserVersion); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO files VALUES(?,?,0,0,0,X'','{}',0,?)`, tool, item.id, version); err != nil {
 			return err
 		}
 	}
@@ -254,6 +292,11 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		if boundary.Turn != "" && (parser.Boundary != nil || registered != boundary.Turn) {
 			if _, err := group.ExecContext(ctx, tool, item.id, boundary.Turn, parser.Cursor.Session, boundary.Start, boundary.End, boundary.Duration); err != nil {
 				return err
+			}
+			if root := parser.Cursor.RootSession; tool == usage.Codex && root != "" {
+				if _, err := tx.ExecContext(ctx, putLink, item.id, boundary.Turn, root, boundary.RootTurn); err != nil {
+					return err
+				}
 			}
 			registered = boundary.Turn
 		}
@@ -294,7 +337,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE files SET size=?,modified=?,consumed=?,signature=?,cursor=?,issues=?,version=?
-      WHERE tool=? AND file_id=?`, size, item.info.ModTime().UnixNano(), offset, []byte(sig), string(data), issues, parserVersion, tool, item.id)
+      WHERE tool=? AND file_id=?`, size, item.info.ModTime().UnixNano(), offset, []byte(sig), string(data), issues, version, tool, item.id)
 	if err != nil {
 		return err
 	}

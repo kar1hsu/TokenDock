@@ -11,7 +11,7 @@
 | 菜单栏或托盘 | 默认跟随最近一次问答。macOS 双行显示生成、消耗速度，缺问答耗时则显示实际用量并标明 `tok`。Windows 使用图标和悬停提示。浮窗可切单次问答、当前会话和全局。 |
 | 总览 | 左侧会话列表与右侧按问明细共享选择。相邻问答按序号比较[两种速度和用量](usage-sources.md#速度口径)。仅持久化显示范围。 |
 | 趋势、模型和项目 | 固定到本地整分钟的 15 个点，当前分钟单独标明。另有今日、近 7 天和近 30 天用量，支持按工具、模型和项目筛选。 |
-| 数据来源 | 用户可以启用、暂停或清除单个来源。导入历史时显示进度，已计入的部分可先查看。没有可靠记录时说明原因，只有明确记录为零才显示零。 |
+| 数据来源 | 用户可以启用、暂停或清除单个来源。首次导入显示进度，旧版会话归组升级完成后再显示结果。计时缺失显示原因，分钟趋势的空闲零线只用于展示。 |
 
 交互参考 [AgentPulse 的用量中心](https://github.com/AtoposAC/AgentPulse)、[TokenDock-MacOS 的菜单栏卡片](https://github.com/tyeom/TokenDock-MacOS) 和 [TokenDock 的 Windows 小组件](https://github.com/tyeom/TokenDock)。macOS 双行读数参考 [Stats 的速度组件](https://github.com/exelban/stats/blob/d3677f1abfeaf809d52c70f31d337f8161b9eaa1/Kit/Widgets/Speed.swift)。应用不安装 Hook、不读取登录凭据、不主动查询套餐。
 
@@ -39,6 +39,10 @@
 | 独立性 | 把来源解析、去重、统计和查询写成独立 Go 包。MyGo 只负责桌面交互和文件变化通知。新增工具只扩展读取与映射规则，不需要改总量计算。 |
 
 ## 零注入与账号边界
+
+[工具图标](../internal/desktop/icons)来自本机应用包。Codex 使用 ChatGPT 内的 `icon-codex-light.png`，Claude Code 使用 Claude 桌面版 `electron.icns` 中的标准图标，Antigravity 使用 `icon.icns` 中的标准图标。两份 ICNS 均直接取出内置的 256 px PNG。构建时通过 `go:embed` 把三张原图写进可执行文件，界面共享解码后的位图。显示图标无需访问应用目录、系统关联或网络。
+
+产品标识归各自权利人所有。公开分发源码或安装包前需核对图标使用许可，参见 [OpenAI 设计指南](https://openai.com/brand/)、[Anthropic 商标指南](https://assets.claude.com/f7874b435aabdaee5f836e888b4439b9b56a934b.pdf)和 [Google 品牌指南](https://about.google/brand-resource-center/guidance/)。
 
 1. **默认关闭所有来源**。首次启动先解释目录、字段和用途，逐项授权后才只读访问。限定普通文件，拒绝越界链接、网络共享和未授权路径。只在 TokenDock 自己的应用数据目录写入设置与索引。权限不足时提示，不要求管理员权限或全盘访问。
 2. **保持 AI 工具原样运行**。不改配置、环境变量和启动命令，不安装插件、Hook 或状态栏脚本。不附加进程、不截获流量、不操作其他窗口，不代用户启动 CLI、发送提示或访问内部服务。

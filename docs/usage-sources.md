@@ -1,6 +1,6 @@
 # TokenDock 本地数据来源与统计口径
 
-本页记录 [TokenDock](../README.md) 0.2.0 的本地采集规则。列出的目录供用户选择，格式依据公开资料整理，用合成日志验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
+本页记录 [TokenDock](../README.md) 0.2.1 的本地采集规则。列出的目录供用户选择，格式依据公开资料整理，用合成日志验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
 
 ## 统一统计口径
 
@@ -18,11 +18,20 @@
 
 | 来源 | 会话和问答边界 |
 | --- | --- |
-| Codex | 优先用 `session_meta.id` 区分会话，在会话内用 `turn_id` 关联任务、回复计时和响应。新的任务开始但缺少标识时清除上一问的上下文。 |
+| Codex | 以 `session_meta` 的 `id` 区分实际线程，以 `turn_id` 关联该线程的任务、计时和响应。后台线程按已确认的归属并入主会话。新任务缺少标识时清除上一问的上下文。 |
 | Claude Code | 按 `sessionId` 区分会话，优先使用[`promptId`](https://github.com/weirdgiraffe/claude-code-sessions-explorer/blob/main/docs/JSONL-SCHEMA.md)。缺失时使用用户输入的 `uuid`。工具返回、元数据和压缩摘要不另开一问。 |
 | Antigravity | 以客户端目录和会话目录区分会话，以 [`USER_INPUT` 步骤](https://github.com/google-antigravity/antigravity-cli/issues/794)的 `step_index` 标记新问答。后续带明确用量的模型步骤计入该问。 |
 
 无法取得会话标识时，Codex 和 Claude Code 使用日志文件名的本机加盐摘要作备用标识。缺少可靠问答边界的记录只计入会话和全局合计，页面单列未归属数量。逐问对比每组最多 8 问，切换组别只改变图中显示的问答。清除来源会移除相关会话和问答，解除对它们的固定选择。
+
+### Codex 审批与子任务
+
+[Codex 线程元数据](https://github.com/openai/codex/blob/main/codex-rs/thread-store/src/types.rs)区分线程、共享会话和父线程。TokenDock 保留每个线程的独立去重标识和累计基线，在展示时按以下规则归组。
+
+- 优先根据 `parent_thread_id`、旧版 `source.subagent.thread_spawn.parent_thread_id` 或明确的后台线程类型识别子任务。使用共享的 `session_id` 定位主会话，缺失时采用已知父线程。独立分叉的 `forked_from_id`、同名项目或相近时间都不会单独触发合并。
+- 按 `root_turn_id` 查找主问答。多次审批只增加对应问答的输入和输出，用户仍只提了一问。总览和托盘的「其中后台」是总量的子集。消耗速度使用该问合计用量和主问答耗时，生成速度只使用主回答的计时。晚到的后台记录不会改变主问答的模型和排序。
+- 无法确认主问答、关联冲突或主记录尚未到达时，后台用量只计入会话和全局。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+- 同工具下出现同名会话时，列表显示本机短编号。它来自加盐摘要，不参与归组，也不会暴露原始会话标识。
 
 ## 速度口径
 
@@ -60,8 +69,13 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 「趋势」中的实时图按事件时间归入本地钟表分钟。例如 17:21 的点从 17:21:00 开始，到 17:22:00 前结束。显示本分钟和前 14 分钟。当前分钟用量是已经记录的输入和输出合计，标为 `tok`，不外推一分钟用量。以消息完成时间归属对应的生成速度点，分钟内优先使用独立的回复计时。生成与用量可能落在不同分钟，按问查看时仍属同一问。
 
 - 普通刷新不会移动整分钟的分界。当前点会继续累计，迟到或修正的日志会更新对应的历史点。整分钟到来时，应用只移动内存中的趋势窗口。
-- 生成速度图的灰色短线表示没有计时样本。悬停可区分「该分钟没有回复记录」和「有用量，缺少生成计时」。孤立的有效样本画成单点，不跨过空缺连线。只有趋势页允许显示上一次有计时的分钟，并标注具体时刻。
+- 来源可用时，没有消耗和计时回复的分钟在生成速度图上回到零线。连续空闲时沿零线延伸到本分钟。这个显示值不计入任何生成速度平均值。若有计时回复但本分钟用量还没写入，显示该条测速结果和「待记录」。
+- 有用量但没有可用生成计时的分钟保留灰色短线，曲线不跨越缺测位置。只有趋势页允许显示上一次有计时的分钟，并标注「上次」和具体时刻。过去 15 分钟完全没有记录时仍显示今日按小时用量。
 - 暂停后，该来源退出会话、托盘和分钟趋势。已保存用量仍纳入日期统计。总览不使用历史页的筛选条件。
+
+### 从 0.2.0 升级
+
+首次扫描只更新已开启的 Codex 索引。普通文件未变化且文件头、游标与已索引线程一致时，主会话沿用现有记录。后台线程、压缩归档、混合线程和识别不确定的文件会重新解析。整理期间不预先展示旧的后台轮次。其他工具保持原有读取进度。
 
 ### 从 0.1.x 升级
 
@@ -72,7 +86,7 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 ### Codex
 
 - [Codex 的记录逻辑](https://github.com/openai/codex/blob/main/codex-rs/core/src/state/session.rs)同时维护本次用量、轮次累计和线程累计。使用本次 `usage`，按来源和 `response_id` 去重。存档、压缩副本、分叉继承的相同响应不重复计入。独立子代理的新响应单独计入。
-- 只有旧版 `token_count` 的区间，用同一会话连续有效的 `total_token_usage` 做差。重复快照增量为零。确认从零开始才计首个累计值。计数回退、缺少基线或继承关系不清时，重新建基线并提示缺口。与逐响应记录重叠的区间只保留逐响应记录。
+- 只有旧版 `token_count` 的区间，用同一线程连续有效的 `total_token_usage` 做差。重复快照增量为零。确认从零开始才计首个累计值。计数回退、缺少基线或继承关系不清时，重新建基线并提示缺口。与逐响应记录重叠的区间只保留逐响应记录。
 - [缓存命中属于输入](https://github.com/openai/codex/blob/main/codex-rs/tui/src/token_usage.rs)，[推理属于输出](https://developers.openai.com/api/docs/guides/reasoning/)。不要叠加 `last_token_usage`、上下文长度、缓存和推理明细。历史文件按 [Codex 压缩格式](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/compression.rs)流式读取，不向原目录解压。
 
 ### Claude Code
@@ -96,6 +110,8 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 4. **监听失效仍可恢复**。优先监听活跃目录。启动、唤醒和定期校验时核对授权范围内的文件清单，达到监听上限时改用低频检查。暂停即停止读取。清除来源时同时移除派生记录、进度和授权设置，避免随后自动重建。
 
 ## 核算样例
+
+[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。
 
 下列均为合成样例。对应测试覆盖[会话与问答](../internal/index/activity_test.go)、[增量与全量对照](../internal/index/report_test.go)、[跨窗口选择](../internal/desktop/activity_test.go)、[滚动保持](../internal/desktop/scroll_test.go)、[解析](../internal/usage/parse_test.go)、[索引](../internal/index/scan_test.go)、[增量核算](../internal/index/accounting_test.go)、[固定分钟](../internal/usage/rate_test.go)、[回复计时](../internal/usage/message_test.go)、[计时补读与去重](../internal/index/messages_test.go)与[断点恢复](../internal/index/recent_test.go)。
 

@@ -53,3 +53,49 @@ func TestUnidentifiedTaskCannotExtendPreviousAnswer(t *testing.T) {
 		t.Fatal("used previous ID")
 	}
 }
+
+func TestCodexOnlyUsesExplicitThreadRelationships(t *testing.T) {
+	const root = "root-id"
+	for name, tc := range map[string]struct {
+		meta   string
+		linked bool
+	}{
+		"ordinary chat":   {`"session_id":"thread","source":"cli"`, false},
+		"same project":    {`"cwd":"/workspace/Example"`, false},
+		"user fork":       {`"forked_from_id":"root-id","thread_source":"user","session_id":"root-id"`, false},
+		"parent only":     {`"parent_thread_id":"root-id"`, true},
+		"nested subagent": {`"parent_thread_id":"intermediate-id","session_id":"root-id"`, true},
+		"review":          {`"thread_source":"guardian_review","session_id":"root-id"`, true},
+		"older metadata":  {`"source":{"subagent":{"thread_spawn":{"parent_thread_id":"root-id"}}}`, true},
+		"self":            {`"parent_thread_id":"thread","session_id":"thread"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := Parser{Tool: Codex, Salt: "local"}
+			if _, err := p.Parse([]byte(`{"type":"session_meta","payload":{"id":"thread",` + tc.meta + `}}`)); err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if tc.linked {
+				want = Digest(p.Salt, "codex", root)
+			}
+			if p.Cursor.RootSession != want || p.Cursor.Session != Digest(p.Salt, "codex", "thread") {
+				t.Fatal("incorrect session link")
+			}
+			p.Parse([]byte(`{"type":"turn_context","payload":{"turn_id":"a","root_turn_id":"q"}}`))
+			if tc.linked && (p.Boundary == nil || p.Boundary.RootTurn != Digest(p.Salt, want, "q")) {
+				t.Fatal("lost root turn")
+			}
+			if !tc.linked && p.Boundary != nil {
+				t.Fatal("ordinary chat treated as a child")
+			}
+			p.Parse([]byte(`{"type":"event_msg","timestamp":"2026-12-12T03:59:00Z","payload":{"type":"task_started","turn_id":"b"}}`))
+			if p.Boundary == nil || p.Boundary.RootTurn != "" {
+				t.Fatal("carried a root link into the next question")
+			}
+			p.Parse([]byte(`{"type":"session_meta","payload":{"id":"another-user","source":"cli"}}`))
+			if p.Cursor.RootSession != "" || p.Cursor.Turn != "" {
+				t.Fatal("stale thread after new header")
+			}
+		})
+	}
+}

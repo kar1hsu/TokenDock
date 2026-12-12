@@ -281,3 +281,47 @@ func TestCostOnlyAnswerAndCompactWindow(t *testing.T) {
 	tap(t, main, "全局")
 	snapshot(t, "global-compact", main.Image())
 }
+
+func TestBackgroundSubtotalAndSameNameSelection(t *testing.T) {
+	now := time.Date(2026, 12, 12, 19, 2, 41, 0, time.Local)
+	d := demo(now)
+	var b usage.ActivityBuilder
+	main := usage.Sample{Record: usage.Record{Tool: usage.Codex, At: now.UnixMilli(), Model: "example-model", Project: usage.Project{ID: "p", Name: "TokenDock"},
+		Counts: usage.Counts{Input: 1_234_567_890, Read: 1_101_190_070, Output: 127_006_145, Reason: 11_102_900}}}
+	first := usage.Boundary{Turn: "one", End: main.At, Duration: 35000}
+	b.Add("user-one", first, main)
+	b.Add("user-one", first, usage.Sample{Record: usage.Record{At: main.At, Tool: usage.Codex}, GenerationMS: 500, MessageTokens: 30})
+	main.At--
+	b.Add("user-two", usage.Boundary{Turn: "two"}, main)
+	for i := 0; i < 5; i++ {
+		extra := usage.Sample{Record: usage.Record{At: now.UnixMilli(), Tool: usage.Codex, Model: "review", Counts: usage.Counts{Input: 90, Output: 10}}}
+		b.Add(fmt.Sprintf("review-%d", i), usage.Boundary{Turn: "r", RootSession: "user-one", RootTurn: "one"}, extra)
+	}
+	d.Activity = b.Build()
+	v := newView()
+	v.apply(d)
+	panel := ui.NewTester(v.panel, popW, popH)
+	screen := ui.NewTester(v.main, 880, 610)
+	tags := sessionRows(d.Activity)
+	if len(tags) != 2 || tags[0].tag == "" || tags[0].tag == tags[1].tag || !screen.HasText(tags[0].tag) || !screen.HasText(tags[1].tag) {
+		t.Fatal("identical session names", screen.Texts())
+	}
+	if !screen.HasText("其中后台") || !screen.HasText("500") || !screen.HasText("·  5 个后台任务") || !panel.HasText("其中后台") || !panel.HasText("500") {
+		t.Fatal("missing spend subset", screen.Texts(), panel.Texts())
+	}
+	if menu, tip := scopedTrayText(d, v.focus.Peek()); menu.generated != "≈60" || !strings.Contains(tip, "后台任务 500") {
+		t.Fatal("tray totals", menu, tip)
+	}
+	snapshot(t, "background-small", screen.Image())
+	snapshot(t, "background-tray", panel.Image())
+	tap(t, screen, "会话 TokenDock "+tags[1].tag+" "+localStamp(tags[1].Last))
+	panel.Frame()
+	if v.focus.Peek().Session != tags[1].ID || panel.HasText("其中后台") || screen.HasText("其中后台") {
+		t.Fatal("mixed independent sessions")
+	}
+	tap(t, screen, "全局")
+	panel.Frame()
+	if !screen.HasText("500") || !panel.HasText("500") || !screen.HasText("2 个会话   ·   2 次问答   ·   已开启来源") {
+		t.Fatal("global totals", screen.Texts())
+	}
+}

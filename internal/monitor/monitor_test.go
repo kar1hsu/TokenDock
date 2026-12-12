@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -155,5 +156,71 @@ func TestClockOnlyPublishesWhenRateChanges(t *testing.T) {
 	if len(updates) != 2 || updates[0].Time != start || updates[0].Now() != start.Add(time.Minute) ||
 		(usage.Filter{}).Rates(updates[0].Recent, updates[0].Now()).Current().Total() != 0 {
 		t.Fatal("expiry or immutable clock", updates)
+	}
+}
+
+func TestUpgradeDoesNotPublishReviewAsLatest(t *testing.T) {
+	ctx := t.Context()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "data")
+	sessions := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(sessions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := index.Open(dir, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Enable(ctx, usage.Codex, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, header := range []string{`"id":"root"`, `"id":"child","parent_thread_id":"root"`} {
+		entry := fmt.Sprintf(`{"type":"session_meta","payload":{%s}}
+{"type":"token_usage_record","timestamp":"2026-12-12T10:01:0%dZ","payload":{"turn_id":"q%d","root_turn_id":"q0","response_id":"r%d","usage":{"input_tokens":10,"output_tokens":2}}}
+`, header, i, i, i)
+		if err := os.WriteFile(filepath.Join(sessions, fmt.Sprintf("rollout-%d.jsonl", i)), []byte(entry), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Scan(ctx, usage.Codex, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "usage.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec("DROP TABLE turn_links; UPDATE files SET version=3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	up, err := index.Open(dir, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	var last *Snapshot
+	w := New(up, nil, func(s *Snapshot) {
+		if s.Activity != nil && (len(s.Activity.Sessions) > 1 || s.Activity.Total.Questions > 1) {
+			t.Fatal("stale review shown during upgrade")
+		}
+		last = s
+	})
+	if err := w.configure(ctx, Command{}); err != nil {
+		t.Fatal(err)
+	}
+	if last == nil || !last.Sources[usage.Codex].Busy || last.Activity != nil {
+		t.Fatal("expected progress before first report")
+	}
+	w.scan(ctx, true)
+	if last.Sources[usage.Codex].NeedsRegroup || last.Activity == nil || last.Activity.Total.Questions != 1 || last.Activity.Total.Total() != 24 || last.Activity.Total.BackgroundTokens != 12 {
+		t.Fatal("missing regrouped activity")
 	}
 }

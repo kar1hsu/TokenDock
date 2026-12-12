@@ -44,6 +44,9 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 		return menu, "TokenDock · 请开启数据来源"
 	}
 	if snap.Activity == nil || len(snap.Activity.Sessions) == 0 {
+		if src := snap.Sources[usage.Codex]; src.NeedsRegroup && src.Busy {
+			return menu, "TokenDock · 正在整理 Codex 会话"
+		}
 		return menu, "TokenDock · 暂无可核算记录"
 	}
 	x := snap.Activity.Resolve(focus)
@@ -62,7 +65,7 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 	}
 	tip += "\n" + localStamp(x.Last)
 	if x.Responses > 0 {
-		tip += " · " + totalText(x.Metrics, number) + " tok"
+		tip += " · " + totalText(x.Metrics, number) + " tok" + backgroundHint(x.Metrics)
 	}
 	if g := generation.text(x.Rate, true); g != "—" {
 		menu.generated = estimate(g)
@@ -112,11 +115,15 @@ func (v *view) panel() {
 			if d == nil || !d.HasSources() || a == nil || len(a.Sessions) == 0 {
 				ui.Column().Style(s.Grow(1), centered, s.Gap(9)).Children(func() {
 					ui.Box().Style(s.Padding(7), s.TextColor(flame), s.Background(tint), s.Radius(12)).Children(func() { icon(chatIcon, 22) })
-					word("暂无可核算记录", 14, s.Semibold, ink)
+					title := "暂无可核算记录"
 					hint := "在数据来源中开启本地统计"
 					if d != nil && d.HasSources() {
 						hint = "可在数据来源中检查日志状态"
+						if src := d.Sources[usage.Codex]; src.NeedsRegroup && src.Busy {
+							title, hint = "正在整理 Codex 会话", "完成后会自动显示统计"
+						}
 					}
+					word(title, 14, s.Semibold, ink)
 					word(hint, 12, s.Regular, muted)
 				})
 				return
@@ -124,7 +131,7 @@ func (v *view) panel() {
 			x := c.selection.Get()
 			ui.Row().Style(row, s.Height(50), s.NoShrink(true), s.Gap(7)).Children(func() {
 				if x.Session != nil {
-					toolIcon(x.Session.Tool, 20)
+					toolIcon(x.Session.Tool, 24)
 				}
 				title := focusTitle(x)
 				word(title, 13, s.Semibold, ink).Style(equal).Tooltip(title)
@@ -155,8 +162,15 @@ func (v *view) panel() {
 				}
 			})
 			vals := amountParts(x.Metrics, number)
-			for _, part := range []struct{ name, val string }{{"输入", vals[0]}, {"输出", vals[2]}} {
-				ui.Row().Style(row, s.Height(25)).Children(func() {
+			type entry struct{ name, val string }
+			parts := []entry{{"输入", vals[0]}, {"输出", vals[2]}}
+			height := 25
+			if x.BackgroundTokens > 0 {
+				height = 21
+				parts = append(parts, entry{"其中后台", number(x.BackgroundTokens)})
+			}
+			for _, part := range parts {
+				ui.Row().Style(row, s.Height(height)).Children(func() {
 					word(part.name, 12, s.Regular, muted)
 					ui.Spacer()
 					word(part.val, 13, s.Medium, bodyText).Style(num)

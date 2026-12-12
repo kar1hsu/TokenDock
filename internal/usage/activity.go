@@ -27,8 +27,8 @@ type Metrics struct {
 	Rate
 	First, Last                     int64
 	DurationMS, MeasuredTokens      int64
+	BackgroundTokens                int64 // included in Counts
 	Questions, Measured, Unassigned int
-	Partial                         bool
 	Model                           string
 	Project                         Project
 }
@@ -49,7 +49,8 @@ type Session struct {
 	ID   string
 	Tool Tool
 	Metrics
-	Answers []Answer // newest activity first
+	Answers           []Answer // newest activity first
+	BackgroundThreads int
 }
 
 type Activity struct {
@@ -133,8 +134,14 @@ type activityEntry struct {
 	start, finish, duration int64
 }
 
+type backgroundEntry struct {
+	owner answerKey
+	Metrics
+}
+
 type ActivityBuilder struct {
-	turns map[answerKey]*activityEntry
+	turns      map[answerKey]*activityEntry
+	background map[answerKey]*backgroundEntry
 }
 
 // Add receives one deduplicated usage or timing record. The session and
@@ -143,17 +150,34 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 	if session == "" {
 		return
 	}
+	key := answerKey{sample.Tool, session, clock.Turn}
+	if clock.RootSession != "" {
+		if sample.MessageTokens > 0 {
+			return
+		}
+		if b.background == nil {
+			b.background = make(map[answerKey]*backgroundEntry)
+		}
+		x := b.background[key]
+		if x == nil {
+			x = &backgroundEntry{owner: answerKey{sample.Tool, clock.RootSession, clock.RootTurn}}
+			b.background[key] = x
+		}
+		sample.GenerationMS = 0
+		x.Rate.add(sample)
+		x.BackgroundTokens += sample.Total()
+		x.note(sample.At, sample.At, sample.Model, sample.Project)
+		return
+	}
 	if b.turns == nil {
 		b.turns = make(map[answerKey]*activityEntry)
 	}
-	key := answerKey{sample.Tool, session, clock.Turn}
 	m := b.turns[key]
 	if m == nil {
 		m = &activityEntry{}
 		b.turns[key] = m
 	}
 	m.Rate.add(sample)
-	m.Partial = m.Partial || sample.Partial
 	m.note(sample.At, sample.At, sample.Model, sample.Project)
 	if clock.Start > 0 && (m.start == 0 || clock.Start < m.start) {
 		m.start = clock.Start
@@ -166,7 +190,9 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 // Forget drops an answer before replaying its corrected, deduplicated
 // records. Previously published Activity values never share the builder.
 func (b *ActivityBuilder) Forget(tool Tool, session, turn string) {
-	delete(b.turns, answerKey{tool, session, turn})
+	key := answerKey{tool, session, turn}
+	delete(b.turns, key)
+	delete(b.background, key)
 }
 
 func (m *Metrics) note(first, last int64, model string, project Project) {
@@ -200,6 +226,7 @@ func (m *Metrics) combine(v Metrics) {
 	m.ms += v.ms
 	m.FromMessages = m.FromMessages || v.FromMessages
 	m.MeasuredTokens += v.MeasuredTokens
+	m.BackgroundTokens += v.BackgroundTokens
 	m.DurationMS += v.DurationMS
 	m.Measured += v.Measured
 	m.Questions += v.Questions
@@ -209,18 +236,48 @@ func (m *Metrics) combine(v Metrics) {
 func (b *ActivityBuilder) Build() *Activity {
 	result := &Activity{ByTool: make(map[Tool]Metrics)}
 	sessions := make(map[string]*Session)
-	for k, entry := range b.turns {
+	sessionFor := func(k answerKey) *Session {
 		id := string(k.tool) + "/" + k.session
 		s := sessions[id]
 		if s == nil {
 			s = &Session{ID: id, Tool: k.tool}
 			sessions[id] = s
 		}
+		return s
+	}
+	// Resolve ownership on every snapshot. A background thread can arrive
+	// before its parent or be corrected independently by an archive replay.
+	extras := make(map[answerKey]Metrics)
+	seen := make(map[answerKey]bool)
+	for child, entry := range b.background {
+		key := entry.owner
+		thread := answerKey{key.tool, key.session, child.session}
+		if !seen[thread] {
+			seen[thread] = true
+			sessionFor(key).BackgroundThreads++
+		}
+		if key.turn == key.session || b.turns[key] == nil {
+			key.turn = ""
+		}
+		part := extras[key]
+		part.combine(entry.Metrics)
+		extras[key] = part
+	}
+	for k, entry := range b.turns {
+		s := sessionFor(k)
 		m := entry.Metrics
 		if k.turn == "" || k.turn == k.session {
 			m.Unassigned = m.Responses
 		} else {
 			m.Questions = 1
+			if part, ok := extras[k]; ok {
+				// Only spend is additive. A delayed review must not change
+				// the primary model, completion order or either clock.
+				m.Partial = m.Partial || part.Partial || m.Responses == 0
+				m.Counts = m.Counts.Plus(part.Counts)
+				m.Responses += part.Responses
+				m.BackgroundTokens = part.BackgroundTokens
+			}
 			if entry.start > 0 && entry.start <= m.First {
 				m.First = entry.start
 			}
@@ -237,6 +294,17 @@ func (b *ActivityBuilder) Build() *Activity {
 			s.Answers = append(s.Answers, Answer{ID: k.turn, Metrics: m})
 		}
 		s.combine(m)
+	}
+	for key, part := range extras {
+		if key.turn != "" {
+			continue
+		}
+		s := sessionFor(key)
+		part.Unassigned = part.Responses
+		if s.Last > 0 {
+			part.First, part.Last, part.Model, part.Project = 0, 0, "", Project{}
+		}
+		s.combine(part)
 	}
 	for _, s := range sessions {
 		slices.SortFunc(s.Answers, func(x, y Answer) int {

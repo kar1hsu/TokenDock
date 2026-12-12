@@ -94,6 +94,7 @@ type Event struct {
 
 type Cursor struct {
 	Session, Turn, Model string
+	RootSession          string `json:",omitempty"` // only for linked Codex background threads
 	Project              Project
 	Previous             *Counts
 	Fork                 bool
@@ -110,7 +111,7 @@ type Parser struct {
 	Timing *Timing
 	// Message is a speed observation, never an additional accounting event.
 	Message *MessageTiming
-	// Boundary is an explicit start or finish, independent of token accounting.
+	// Boundary carries a clock or an explicit link to a foreground answer.
 	Boundary *Boundary
 }
 

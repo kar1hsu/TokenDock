@@ -56,9 +56,12 @@ func (c *scopeView) answerControls(selected func() *usage.Session, mode *ui.Sign
 				return
 			}
 			if x.Unassigned > 0 {
-				word(fmt.Sprintf("%d 条仅计入会话", x.Unassigned), 11, s.Medium, warning).Tooltip("日志缺少对应问答标识，这些用量只计入会话和全局总量。")
+				word(fmt.Sprintf("%d 条仅计入会话", x.Unassigned), 11, s.Medium, warning).Tooltip("暂时无法确认对应的主问答，这些用量只计入会话和全局总量。")
 			} else if mode.Get() == showList {
 				word(fmt.Sprintf("%d 次", x.Questions), 12, s.Regular, muted)
+				if x.BackgroundThreads > 0 {
+					word(fmt.Sprintf("·  %d 个后台任务", x.BackgroundThreads), 12, s.Regular, muted).Tooltip("同一会话的后台线程已归入对应问答，不单独计为提问。" + backgroundHint(x.Metrics))
+				}
 			}
 		})
 		ui.Spacer()
@@ -146,6 +149,9 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 			chosen := x.Answer != nil && a.ID == x.Answer.ID
 			label := fmt.Sprintf("第 %d 问", i)
 			hint := label + " · " + localStamp(a.Last) + "\n" + mode.title() + "   " + text
+			if mode == compareTokens {
+				hint += backgroundHint(a.Metrics)
+			}
 			if text == "未计时" {
 				if mode == compareGeneration {
 					hint += "\n" + genHint(a.Metrics)

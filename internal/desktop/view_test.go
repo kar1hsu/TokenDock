@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kar1hsu/TokenDock/internal/index"
 	"github.com/kar1hsu/TokenDock/internal/monitor"
@@ -74,6 +75,34 @@ func TestBrand(t *testing.T) {
 		}
 	}
 	snapshot(t, "icon", app)
+}
+
+func TestEmbeddedLightToolIcons(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, tool := range usage.Tools {
+		icon := toolIcons[tool]
+		if icon == nil {
+			t.Fatalf("missing embedded %s icon", tool)
+		}
+		if w, h := ui.ImageSize(icon); w != 128 || h != w {
+			t.Fatalf("%s bitmap size %v x %v", tool, w, h)
+		}
+		view := ui.NewTester(func() {
+			// Hold the surface fixed so only the icon pixels can change.
+			ui.Current().Root().Style(s.Background(white))
+			toolIcon(tool, 32)
+		}, 32, 32)
+		light := view.Image()
+		if light.RGBAAt(16, 16).A < 240 || seen[string(light.Pix)] {
+			t.Fatalf("empty or duplicate %s artwork", tool)
+		}
+		seen[string(light.Pix)] = true
+		view.SetDark(true)
+		view.Frame()
+		if !bytes.Equal(view.Image().Pix, light.Pix) {
+			t.Fatalf("%s artwork changed with the theme", tool)
+		}
+	}
 }
 
 func TestTray(t *testing.T) {

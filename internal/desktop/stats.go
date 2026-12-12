@@ -297,7 +297,7 @@ func (v *view) statsPage(page int) {
 		ui.Row().Style(s.Grow(1), s.MinHeight(140), s.Gap(30), s.When(compact, s.Gap(22))).Children(func() {
 			ui.Column().Style(equal, s.Height(s.Fill)).Children(func() {
 				if rates != nil {
-					speedTrend(rates, pref.Get(), r, d)
+					speedTrend(rates, pref.Get(), r, d, tracking(d, f.Tool))
 				} else {
 					trend(r, f.Days, d.Time, m)
 				}
@@ -340,6 +340,10 @@ func (v *view) empty(snap *monitor.Snapshot) {
 	for _, src := range snap.Sources {
 		if src.Busy {
 			title, body = "正在读取本地日志", "首次导入可能需要一些时间，可以关闭窗口让应用继续统计。"
+			if src.NeedsRegroup {
+				title, body = "正在整理 Codex 会话", "正在把后台任务归入对应问答。整理完成后会自动显示统计。"
+				break
+			}
 		}
 	}
 	ui.Column().Style(centered, s.Gap(15), s.Padding(24), s.Height(317)).Children(func() {
@@ -465,7 +469,7 @@ func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, c
 				}
 			})
 			b.Children(func() {
-				ui.Row().Style(row, equal, s.Gap(10)).Children(func() { toolIcon(t, 26); word(t.Name(), 14, s.Medium, ink) })
+				ui.Row().Style(row, equal, s.Gap(8)).Children(func() { toolIcon(t, 30); word(t.Name(), 14, s.Medium, ink) })
 				var speed *usage.Rate
 				if rates != nil {
 					cur := rates.ByTool[t]

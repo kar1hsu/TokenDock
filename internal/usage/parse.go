@@ -118,6 +118,7 @@ type codexLine struct {
 		Fork       string      `json:"forked_from_id"`
 		ResponseID string      `json:"response_id"`
 		TurnID     string      `json:"turn_id"`
+		RootTurnID string      `json:"root_turn_id"`
 		Duration   *int64      `json:"duration_ms"`
 		First      *int64      `json:"time_to_first_token_ms"`
 		Error      *struct{}   `json:"error"`
@@ -152,6 +153,7 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		if v.ID != "" {
 			c.Session = Digest(p.Salt, "codex", v.ID)
 		}
+		c.RootSession = p.codexRoot(line)
 		c.Project = p.project(v.CWD)
 		c.Fork = v.Fork != ""
 		c.Start = !c.Fork
@@ -180,6 +182,13 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	if c.Turn == "" {
 		c.Turn = c.Session
 	}
+	boundary := Boundary{Turn: c.Turn, RootSession: c.RootSession}
+	if c.RootSession != "" && v.TurnID != "" && v.RootTurnID != "" {
+		// A context or usage record can supply the link after the clock
+		// or message has arrived. Never reuse it on the next child turn.
+		boundary.RootTurn = Digest(p.Salt, c.RootSession, v.RootTurnID)
+		p.Boundary = &boundary
+	}
 	if l.Type == "event_msg" && (v.Type == "task_started" || v.Type == "turn_started") {
 		// Never carry an earlier turn across a new task lacking an ID.
 		if v.TurnID == "" {
@@ -187,7 +196,8 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		}
 		c.Window = nil
 		if start := timestamp(l.Timestamp); start > 0 && v.TurnID != "" {
-			p.Boundary = &Boundary{Turn: c.Turn, Start: start}
+			boundary.Start = start
+			p.Boundary = &boundary
 			c.Window = &TurnWindow{Turn: c.Turn, Start: start}
 		}
 		return nil, nil
@@ -195,7 +205,8 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	if l.Type == "event_msg" && (v.Type == "task_complete" || v.Type == "turn_complete") {
 		if v.TurnID != "" && v.Error == nil {
 			if end := timestamp(l.Timestamp); end > 0 {
-				p.Boundary = &Boundary{Turn: c.Turn, End: end}
+				boundary.End = end
+				p.Boundary = &boundary
 				if v.Duration != nil && *v.Duration > 0 && *v.Duration <= end {
 					p.Boundary.Duration = *v.Duration
 				}

@@ -223,11 +223,11 @@ func TestTrendKeepsMetricAndExplainsGaps(t *testing.T) {
 		t.Fatal("new sample replaced the selected chart")
 	}
 	tap(t, main, "查看生成速度")
-	if !main.HasText("灰色短线表示无计时 · 本分钟累计中") {
+	if !main.HasText("灰色短线表示缺少计时 · 本分钟累计中") {
 		t.Fatal("missing gap legend")
 	}
 	r := usage.Filter{}.Rates(next.Recent, next.RateTime)
-	if timingStatus(r.Points[9]) != "有用量，缺少生成计时" || timingStatus(r.Points[10]) != "该分钟没有回复记录" || timingStatus(r.Current()) != "1 条计时回复" {
+	if timingStatus(r.Points[9], true) != "有用量，缺少生成计时" || timingStatus(r.Points[10], true) != "空闲 · 无消耗" || timingStatus(r.Current(), true) != "1 条计时回复" {
 		t.Fatal("cannot distinguish gaps")
 	}
 	if minuteName(r.Minute, 9) != "17:16" {
@@ -245,4 +245,65 @@ func TestTrendKeepsMetricAndExplainsGaps(t *testing.T) {
 	box, _ := main.Find("生成速度趋势")
 	main.MoveTo(ui.Point{X: box.X + 46 + (box.W-66)*9/14, Y: box.Y + box.H*.55})
 	snapshot(t, "gaps", main.Image())
+}
+
+func TestIdleGenerationLineReachesCurrentMinute(t *testing.T) {
+	now := time.Date(2026, 12, 12, 19, 10, 15, 0, time.Local)
+	d := demo(now)
+	d.Recent = nil
+	for i, speed := range []int64{46, 0, 66, 62, 40, 70, 60} {
+		if speed == 0 {
+			continue
+		}
+		d.Recent = append(d.Recent, usage.Sample{
+			Record:       usage.Record{Tool: usage.Codex, At: usage.TrendStart(now).Add(time.Duration(i) * time.Minute).UnixMilli(), Counts: usage.Counts{Input: 80, Output: speed + 1}},
+			GenerationMS: 1000,
+		})
+	}
+	v := newView()
+	v.apply(d)
+	v.navigate(trends)
+	main := ui.NewTester(v.main, 1040, 712)
+	box, ok := main.Find("生成速度趋势")
+	if !ok || !main.HasText("上次 19:02") || main.HasText("灰色短线表示缺少计时 · 本分钟累计中") {
+		t.Fatal(main.Texts())
+	}
+	img := main.Image()
+	snapshot(t, "idle-line", img)
+	// Check the middle of each idle segment, not just the end marker.
+	for i := 7; i < usage.RatePoints-1; i++ {
+		x := int(box.X + 46 + (box.W-66)*(float32(i)+.5)/(usage.RatePoints-1))
+		y := int(box.Y + box.H - 28)
+		red, green, _, _ := img.At(x, y).RGBA()
+		if red <= green+0x3000 {
+			t.Fatalf("baseline missing between minutes %d and %d", i, i+1)
+		}
+	}
+	main.SetScale(2)
+	snapshot(t, "idle-line@2x", main.Image())
+	main.SetScale(1)
+	main.MoveTo(ui.Point{X: box.X + box.W - 20, Y: box.Y + box.H - 28})
+	snapshot(t, "idle-tip", main.Image())
+}
+
+func TestGenerationBaselineIsDisplayOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		rate                usage.Rate
+		monitored, baseline bool
+	}{
+		{"idle", usage.Rate{}, true, true},
+		{"explicit zero", usage.Rate{Responses: 1}, true, true},
+		{"untimed", usage.Rate{Responses: 1, Counts: usage.Counts{Input: 3}}, true, false},
+		{"partial", usage.Rate{Responses: 1, Partial: true}, true, false},
+		{"source offline", usage.Rate{}, false, false},
+	} {
+		v, ok := generation.value(tc.rate, tc.monitored)
+		if v != 0 || ok != tc.baseline {
+			t.Fatalf("%s: got %v, %v", tc.name, v, ok)
+		}
+		if _, measured := tc.rate.Generation(); measured || generation.text(tc.rate, tc.monitored) != "—" {
+			t.Fatal("chart baseline used as a speed sample", tc.name)
+		}
+	}
 }

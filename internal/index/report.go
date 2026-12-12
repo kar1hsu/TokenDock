@@ -14,6 +14,9 @@ import (
 // Choose one copy before grouping by session, turn or local date. Replayed
 // rollouts, compressed archives and legacy snapshots must agree in every view.
 // When copies tie, keep the one with an identified question and its clock.
+// The hashed turn includes its physical thread. Link evidence can come
+// from a different copy than the winning response. Conflicting root turn
+// IDs leave the spend on its session only.
 const samples = `WITH eligible AS (
     SELECT e.*,t.session_id,t.started,t.finished,t.duration,
        ROW_NUMBER() OVER (PARTITION BY e.tool,e.event_id ORDER BY e.rank DESC,e.at DESC,e.output DESC,
@@ -30,12 +33,21 @@ const samples = `WITH eligible AS (
     FROM message_times m
     LEFT JOIN turn_info t ON (t.tool,t.file_id,t.turn_id)=(m.tool,m.file_id,m.turn_id)
     /* changed messages */
+), links AS (
+    SELECT turn_id,
+        CASE WHEN MIN(root_session)=MAX(root_session) THEN MIN(root_session) ELSE '' END AS root_session,
+        CASE WHEN COUNT(root_turn)=COUNT(*) AND MIN(NULLIF(root_turn,''))=MAX(root_turn)
+             THEN MAX(root_turn) ELSE '' END AS root_turn
+    FROM turn_links /* changed links */
+    GROUP BY turn_id
 )
 SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
        e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0,
-       s.enabled,COALESCE(e.session_id,''),e.turn_id,COALESCE(e.started,0),COALESCE(e.finished,0),COALESCE(e.duration,0)
+       s.enabled,COALESCE(e.session_id,''),e.turn_id,COALESCE(e.started,0),COALESCE(e.finished,0),COALESCE(e.duration,0),
+       CASE WHEN l.root_session='' THEN e.session_id ELSE COALESCE(l.root_session,'') END,COALESCE(l.root_turn,'')
 FROM eligible e
 JOIN sources s ON s.tool=e.tool
+LEFT JOIN links l ON e.tool='codex' AND l.turn_id=e.turn_id
 LEFT JOIN aliases a ON a.id=e.project_id
 LEFT JOIN generation_times g ON (g.tool,g.file_id,g.event_id)=(e.tool,e.file_id,e.event_id)
     AND NOT EXISTS(SELECT 1 FROM message_times m WHERE m.turn_id=e.turn_id AND m.turn_id<>'')
@@ -43,11 +55,12 @@ WHERE e.winner=1
 UNION ALL
 SELECT m.at,m.tool,m.model,m.project_id,m.project_name,COALESCE(a.title,''),
        0,0,0,0,0,0,0,m.elapsed_ms,m.content_tokens,
-       s.enabled,COALESCE(m.session_id,''),m.turn_id,COALESCE(m.started,0),COALESCE(m.finished,0),COALESCE(m.duration,0)
+       s.enabled,COALESCE(m.session_id,''),m.turn_id,COALESCE(m.started,0),COALESCE(m.finished,0),COALESCE(m.duration,0),
+       '',''
 FROM messages m
 JOIN sources s ON s.tool=m.tool AND s.enabled=1
 LEFT JOIN aliases a ON a.id=m.project_id
-WHERE m.winner=1 ORDER BY 1`
+WHERE m.winner=1 AND NOT EXISTS(SELECT 1 FROM links l WHERE l.turn_id=m.turn_id) ORDER BY 1`
 
 func namedProject(project usage.Project, alias string) usage.Project {
 	if alias != "" {
@@ -71,6 +84,7 @@ type Reports struct {
 var changedSamples = strings.NewReplacer(
 	"/* changed usage */", "e.turn_id IN report_changes AND",
 	"/* changed messages */", "WHERE m.turn_id IN report_changes",
+	"/* changed links */", "WHERE turn_id IN report_changes",
 ).Replace(samples)
 
 type bucketKey struct {
@@ -138,8 +152,13 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 		var enabled bool
 		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &alias,
 			&v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS, &v.MessageTokens,
-			&enabled, &session, &clock.Turn, &clock.Start, &clock.End, &clock.Duration); err != nil {
+			&enabled, &session, &clock.Turn, &clock.Start, &clock.End, &clock.Duration, &clock.RootSession, &clock.RootTurn); err != nil {
 			return err
+		}
+		// Timing-only review samples were omitted by the query. Don't use
+		// whole-turn estimates for background work in the minute chart either.
+		if clock.RootSession != "" {
+			v.GenerationMS = 0
 		}
 		v.Project = namedProject(v.Project, alias)
 		if v.Model == "" {
@@ -167,9 +186,11 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if changed != nil {
-		slices.SortStableFunc(c.recent, func(x, y timedSample) int { return cmp.Compare(x.sample.At, y.sample.At) })
-	}
+	// Concurrent turns can share the same millisecond. Keep the same
+	// order whether a turn was appended late or read in the initial pass.
+	slices.SortStableFunc(c.recent, func(x, y timedSample) int {
+		return cmp.Or(cmp.Compare(x.sample.At, y.sample.At), cmp.Compare(x.turn, y.turn))
+	})
 	return nil
 }
 

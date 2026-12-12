@@ -116,6 +116,36 @@ func (c *scopeView) follow() {
 	})
 }
 
+// Only disambiguate independent chats that share a tool and display name.
+// The short local code never contains a client thread ID or a chat title.
+type sessionRow struct {
+	usage.Session
+	tag string
+}
+
+func sessionRows(a *usage.Activity) []sessionRow {
+	if a == nil {
+		return nil
+	}
+	type group struct {
+		tool  usage.Tool
+		title string
+	}
+	count := make(map[group]int)
+	for i := range a.Sessions {
+		s := &a.Sessions[i]
+		count[group{s.Tool, sessionTitle(s)}]++
+	}
+	rows := make([]sessionRow, len(a.Sessions))
+	for i, s := range a.Sessions {
+		rows[i].Session = s
+		if count[group{s.Tool, sessionTitle(&s)}] > 1 {
+			rows[i].tag = "#" + strings.ToUpper(usage.Digest("local-session-label", s.ID)[:5])
+		}
+	}
+	return rows
+}
+
 func (c *scopeView) sessionList() {
 	ui.Row().Style(row, s.Height(63), s.NoShrink(true), s.PaddingX(4)).Children(func() {
 		word("会话", 17, s.Semibold, ink)
@@ -128,27 +158,33 @@ func (c *scopeView) sessionList() {
 		ui.Spacer()
 		c.follow()
 	})
-	list := ui.List(func() []usage.Session {
-		if a := c.book.Get(); a != nil {
-			return a.Sessions
-		}
-		return nil
-	}, func(item usage.Session) string { return item.ID }, func(item usage.Session, _ ui.ListRow) {
+	list := ui.List(func() []sessionRow {
+		return sessionRows(c.book.Get())
+	}, func(item sessionRow) string { return item.ID }, func(item sessionRow, _ ui.ListRow) {
 		on := func() bool { sel := c.selection.Get().Session; return sel != nil && sel.ID == item.ID }
-		title := sessionTitle(&item)
+		title := sessionTitle(&item.Session)
+		full := title
+		if item.tag != "" {
+			full += " " + item.tag
+		}
 		stamp := localStamp(item.Last)
 		n := fmt.Sprintf("%d 问", item.Questions)
 		if item.Questions == 0 {
 			n = "仅合计"
 		}
-		b := ui.ButtonBase().Label("会话 "+title+" "+stamp).Style(row, s.Height(56), s.Width(s.Fill), s.PaddingX(10), s.Gap(10), s.Radius(9),
+		b := ui.ButtonBase().Label("会话 "+full+" "+stamp).Style(row, s.Height(56), s.Width(s.Fill), s.PaddingX(10), s.Gap(10), s.Radius(9),
 			s.Hover(s.Background(field)), s.When(on, s.Background(tint), s.Hover(s.Background(tint)))).
-			Tooltip(item.Tool.Name() + " · " + title + "\n开始于 " + time.UnixMilli(item.First).Local().Format("2006/01/02 15:04:05") + "\n" + n + " · " + totalText(item.Metrics, number) + " tokens").
+			Tooltip(item.Tool.Name() + " · " + full + "\n开始于 " + time.UnixMilli(item.First).Local().Format("2006/01/02 15:04:05") + "\n" + n + " · " + totalText(item.Metrics, number) + " tokens" + backgroundHint(item.Metrics)).
 			OnClick(func() { c.choose(usage.Focus{Scope: usage.Conversation, Session: item.ID}) })
 		b.Children(func() {
-			toolIcon(item.Tool, 23)
+			toolIcon(item.Tool, 27)
 			ui.Column().Style(equal, s.Gap(5)).Children(func() {
-				word(title, 13, s.Semibold, ink).Style(s.When(on, s.TextColor(accent)))
+				ui.Row().Style(row, s.Gap(5)).Children(func() {
+					word(title, 13, s.Semibold, ink).Style(equal, s.When(on, s.TextColor(accent)))
+					if item.tag != "" {
+						word(item.tag, 10, s.Medium, muted).Style(num, s.NoShrink(true)).Tooltip("同名会话的本机区分码")
+					}
+				})
 				ui.Row().Style(row, s.Gap(4)).Children(func() {
 					word(stamp, 11, s.Regular, muted).Style(num)
 					ui.Spacer()
@@ -266,19 +302,33 @@ func readings(m usage.Metrics, tray bool) {
 }
 
 func countsStrip(m usage.Metrics) {
+	size := ui.Current().Size()
 	ui.Row().Style(row, s.Background(canvas), s.Radius(10), s.Height(67), s.MarginTop(8), s.NoShrink(true), s.PaddingX(16), s.Gap(13)).Children(func() {
 		vals := amountParts(m, number)
-		for i, label := range []string{"输入", "其中缓存读取", "输出", "其中推理"} {
-			if i == 2 {
+		shorts := amountParts(m, short)
+		labels := []string{"输入", "其中缓存读取", "输出", "其中推理"}
+		if m.BackgroundTokens > 0 {
+			labels = append(labels, "其中后台")
+		}
+		for i, label := range labels {
+			if i == 2 || i == 4 {
 				ui.Box().Style(s.Width(1), s.Height(32), s.Background(edge), s.NoShrink(true))
 			}
 			ui.Column().Style(equal, s.Gap(4)).Children(func() {
 				word(label, 12, s.Regular, muted)
-				text := vals[i]
-				if len(text) > 12 {
-					text = amountParts(m, short)[i]
+				var text, compact, hint string
+				if i == 4 {
+					text, compact = number(m.BackgroundTokens), short(m.BackgroundTokens)
+					hint = strings.TrimSpace(backgroundHint(m))
+				} else {
+					text, compact, hint = vals[i], shorts[i], vals[i]
 				}
-				word(text, 16, s.Semibold, bodyText).Style(num).Tooltip(vals[i])
+				ui.Text(func() string {
+					if len(text) > 12 || (len(labels) == 5 && len(text) > 9 && size.Get().Width < 1030) {
+						return compact
+					}
+					return text
+				}).Style(num, s.SingleLine(true), s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(bodyText)).Tooltip(hint)
 			})
 		}
 	})
@@ -307,7 +357,7 @@ func detailsHeader(first string) {
 func metricCells(m usage.Metrics) {
 	vals := amountParts(m, short)
 	tips := amountParts(m, number)
-	hints := []string{genHint(m), usageHint(m), tips[0], tips[2], totalText(m, number)}
+	hints := []string{genHint(m), usageHint(m), tips[0], tips[2], totalText(m, number) + backgroundHint(m)}
 	total := totalText(m, number)
 	if len(total) > 10 {
 		total = totalText(m, short)
@@ -410,7 +460,7 @@ func (c *scopeView) toolList() {
 			}
 			ui.Row().Style(detailRow, s.Height(52)).Children(func() {
 				ui.Row().Style(nameCell, s.Gap(5)).Children(func() {
-					toolIcon(t, 17)
+					toolIcon(t, 21)
 					word(t.Name(), 12, s.Medium, ink).Style(s.MinWidth(0)).Tooltip(t.Name())
 				})
 				metricCells(m)
