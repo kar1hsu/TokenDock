@@ -1,10 +1,10 @@
 # TokenDock 本地数据来源与统计口径
 
-本页是[技术选型建议](technical-selection.md)的附件。列出的目录供用户选择，格式依据公开资料整理，仍需按客户端版本核验。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
+本页记录 [TokenDock](../README.md) 0.1.0 的本地采集规则。列出的目录供用户选择，格式依据公开资料整理，用合成日志验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
 
 ## 统一统计口径
 
-**面板显示本机已记录的 Token 总量，包含缓存命中的输入。** 每次模型响应只计一次。输入总量加输出总量得到处理量，缓存读写和推理作为其中的明细展示。不同模型的分词方式和计费规则各异，合计只反映记录量，不能换算成订阅额度、账单或统一工作量。
+**面板显示本机已记录的 Token 总量，包含缓存命中的输入。** 每次模型响应只计一次。输入总量加输出总量得到处理量，缓存读写和推理作为其中的明细展示。缓存命中率按缓存读取量除以输入量计算。缺失可选明细时用“—”表示，只有部分记录提供了明细时用“≥”表示已知下限。不同模型的分词方式和计费规则各异，合计只反映记录量，不能换算成订阅额度、账单或统一工作量。
 
 | 来源 | 用户可授权的本地范围 | 计入依据 |
 | --- | --- | --- |
@@ -20,16 +20,16 @@
 
 ### Claude Code
 
-- [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，用 `requestId` 辅助校验，跨工具分块、重放、主会话和子会话去重。
-- 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。完整记录替换中间值。无法判断是否完整的输出标为待确认，保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
+- [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，缺失时使用 `requestId`，跨工具分块、重放、主会话和子会话去重。
+- 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。优先使用有输出和停止原因的记录，再按时间和输出量选择。缺少输出时保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
 - 依照 [Anthropic 缓存口径](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)，输入总量为 `input_tokens`、`cache_read_input_tokens` 和 `cache_creation_input_tokens` 之和。缓存写入的细分时长不再加一次。
 
 ### Google Antigravity
 
-- 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按逻辑会话、步骤及可用的响应标识匹配两份日志，同一步只取一份完整记录。
+- 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按客户端目录、会话和 `step_index` 去重，同一步两份日志只取一份。当前识别状态为 `DONE` 且有明确输入和输出的 `PLANNER_RESPONSE` 和 `CHECKPOINT` 步骤。日志中没有工作目录或模型时保留未归属状态。
 - [社区公开的脱敏样例](https://github.com/google-antigravity/antigravity-cli/issues/1533)包含已完成的 `PLANNER_RESPONSE` 步骤。部分版本的[本地记录](https://github.com/yetone/magpie/blob/main/internal/sessions/calls_agy.go)将新输入和缓存读取分列，此时两者相加得到输入总量。只有能确认语义的格式才采用这条公式，不能仅凭字段名判断。
 - [官方 CLI 结构化输出](https://antigravity.google/docs/cli/headless/)的示例有独立的 `total_tokens`。若以后支持用户自行保存的这类文件，按其字段定义单独解析，同次调用的步骤与最终汇总不能相加。TokenDock 不启动 CLI，也不轮询[额度查询](https://antigravity.google/docs/cli/commands/usage/)。
-- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“当前版本未提供可核算用量”。不读取内部数据库或连接语言服务器补数。
+- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“没有可核算的用量”。不读取内部数据库或连接语言服务器补数。
 
 ## 授权、归属与增量更新
 
@@ -40,7 +40,7 @@
 
 ## 核算样例
 
-下列均为合成样例，供确认方案后编写测试。
+下列均为合成样例。对应测试位于 [usage](../internal/usage/parse_test.go)、[index](../internal/index/scan_test.go) 和 [增量核算测试](../internal/index/accounting_test.go)。
 
 | 场景 | 期望结果 |
 | --- | --- |
