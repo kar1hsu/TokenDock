@@ -1,0 +1,139 @@
+package monitor
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kar1hsu/TokenDock/internal/index"
+	"github.com/kar1hsu/TokenDock/internal/usage"
+)
+
+// Exercise the same serialized worker the windows use, with an isolated home
+// and a controllable directory notification in place of an OS event.
+func TestWorkerLifecycle(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := index.Open(filepath.Join(home, "data"), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	folder := filepath.Join(home, ".claude", "projects", "alpha")
+	if err = os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(folder, "session.jsonl")
+	at := time.Now().UTC().Format(time.RFC3339)
+	write := func(in int) {
+		t.Helper()
+		row := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"cwd":"/synthetic/foo","message":{"id":"a","model":"demo","stop_reason":"end_turn","usage":{"input_tokens":%d,"output_tokens":3}}}`, at, in)
+		if err := os.WriteFile(file, []byte(row), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1)
+	ctx, cancel := context.WithCancel(t.Context())
+	type job struct {
+		stop   <-chan struct{}
+		notify func()
+		path   string
+	}
+	watched := make(chan job, 4)
+	updates := make(chan *Snapshot, 64)
+	w := New(db, func(ctx context.Context, r index.Root, changed func()) {
+		watched <- job{ctx.Done(), changed, r.Path}
+		<-ctx.Done()
+	}, func(s *Snapshot) {
+		select {
+		case updates <- s:
+		case <-ctx.Done():
+		}
+	})
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("worker did not exit")
+		}
+	}()
+	next := func(accept func(*Snapshot) bool) *Snapshot {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		var last *Snapshot
+		for {
+			select {
+			case last = <-updates:
+				if accept(last) {
+					return last
+				}
+			case <-timeout:
+				t.Fatalf("no matching snapshot, last %+v", last)
+			}
+		}
+	}
+	total := func(s *Snapshot) int64 {
+		return usage.Filter{Days: usage.Week}.Report(s.Rows, s.Time).Total()
+	}
+	cmd := func(a Action) {
+		t.Helper()
+		if !w.Submit(Command{Action: a, Tool: usage.Claude}) {
+			t.Fatal("command dropped")
+		}
+	}
+	initial := next(func(s *Snapshot) bool { return !s.Time.IsZero() })
+	if initial.HasSources() || len(initial.Rows) != 0 || len(watched) != 0 {
+		t.Fatal("read or watched without consent")
+	}
+	if !w.Submit(Command{Action: Enable, Tool: usage.Claude, Folder: home}) {
+		t.Fatal("dropped invalid command")
+	}
+	next(func(s *Snapshot) bool { return s.Error != "" && !s.HasSources() })
+	cmd(Enable)
+	first := next(func(s *Snapshot) bool { return total(s) == 4 && s.Error == "" })
+	if initial.HasSources() || len(first.Aliases) != 1 {
+		t.Fatal("snapshot was mutated or project omitted")
+	}
+	var listener job
+	select {
+	case listener = <-watched:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch didn't start")
+	}
+	if listener.path != filepath.Dir(folder) {
+		t.Fatal("incorrect watch root")
+	}
+	write(12)
+	listener.notify()
+	next(func(s *Snapshot) bool { return total(s) == 15 })
+	if total(first) != 4 {
+		t.Fatal("previous results mutated")
+	}
+	w.Submit(Command{Action: Alias, ProjectID: first.Aliases[0].Project.ID, Title: "  Studio  "})
+	next(func(s *Snapshot) bool { return len(s.Rows) == 1 && s.Rows[0].Project.Name == "Studio" })
+	cmd(Pause)
+	next(func(s *Snapshot) bool { return !s.Sources[usage.Claude].Enabled && total(s) == 15 })
+	select {
+	case <-listener.stop:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still watching paused source")
+	}
+	write(123)
+	cmd(Refresh)
+	next(func(s *Snapshot) bool { return !s.Sources[usage.Claude].Enabled && total(s) == 15 })
+	cmd(Enable)
+	next(func(s *Snapshot) bool { return total(s) == 126 })
+	cmd(Clear)
+	next(func(s *Snapshot) bool { return !s.HasSources() && len(s.Rows) == 0 && len(s.Aliases) == 0 })
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("original removed")
+	}
+}
