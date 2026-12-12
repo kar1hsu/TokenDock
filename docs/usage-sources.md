@@ -1,0 +1,53 @@
+# TokenDock 本地数据来源与统计口径
+
+本页是[技术选型建议](technical-selection.md)的附件。列出的目录供用户选择，格式依据公开资料整理，仍需按客户端版本核验。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
+
+## 统一统计口径
+
+**面板显示本机已记录的 Token 总量，包含缓存命中的输入。** 每次模型响应只计一次。输入总量加输出总量得到处理量，缓存读写和推理作为其中的明细展示。不同模型的分词方式和计费规则各异，合计只反映记录量，不能换算成订阅额度、账单或统一工作量。
+
+| 来源 | 用户可授权的本地范围 | 计入依据 |
+| --- | --- | --- |
+| Codex 桌面端、CLI | `~/.codex/sessions/` 与 `~/.codex/archived_sessions/` 下的会话 `.jsonl`、`.jsonl.zst` | 优先使用逐响应的 `token_usage_record`，旧版本按可确认的累计差值处理 |
+| Claude Code | `~/.claude/projects/` 下的会话和子代理 `.jsonl` | 有效的 `assistant` 消息及其最终 `message.usage` |
+| Google Antigravity App、IDE、CLI | `~/.gemini/` 下分别为 `antigravity`、`antigravity-ide`、`antigravity-cli`，只匹配下文的会话日志 | 有明确用量、格式已经核实的模型步骤，按客户端标注覆盖情况 |
+
+### Codex
+
+- [Codex 的记录逻辑](https://github.com/openai/codex/blob/main/codex-rs/core/src/state/session.rs)同时维护本次用量、轮次累计和线程累计。使用本次 `usage`，按来源和 `response_id` 去重。存档、压缩副本、分叉继承的相同响应不重复计入。独立子代理的新响应单独计入。
+- 只有旧版 `token_count` 的区间，用同一会话连续有效的 `total_token_usage` 做差。重复快照增量为零。确认从零开始才计首个累计值。计数回退、缺少基线或继承关系不清时，重新建基线并提示缺口。与逐响应记录重叠的区间只保留逐响应记录。
+- [缓存命中属于输入](https://github.com/openai/codex/blob/main/codex-rs/tui/src/token_usage.rs)，[推理属于输出](https://developers.openai.com/api/docs/guides/reasoning/)。不要叠加 `last_token_usage`、上下文长度、缓存和推理明细。历史文件按 [Codex 压缩格式](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/compression.rs)流式读取，不向原目录解压。
+
+### Claude Code
+
+- [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，用 `requestId` 辅助校验，跨工具分块、重放、主会话和子会话去重。
+- 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。完整记录替换中间值。无法判断是否完整的输出标为待确认，保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
+- 依照 [Anthropic 缓存口径](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)，输入总量为 `input_tokens`、`cache_read_input_tokens` 和 `cache_creation_input_tokens` 之和。缓存写入的细分时长不再加一次。
+
+### Google Antigravity
+
+- 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按逻辑会话、步骤及可用的响应标识匹配两份日志，同一步只取一份完整记录。
+- [社区公开的脱敏样例](https://github.com/google-antigravity/antigravity-cli/issues/1533)包含已完成的 `PLANNER_RESPONSE` 步骤。部分版本的[本地记录](https://github.com/yetone/magpie/blob/main/internal/sessions/calls_agy.go)将新输入和缓存读取分列，此时两者相加得到输入总量。只有能确认语义的格式才采用这条公式，不能仅凭字段名判断。
+- [官方 CLI 结构化输出](https://antigravity.google/docs/cli/headless/)的示例有独立的 `total_tokens`。若以后支持用户自行保存的这类文件，按其字段定义单独解析，同次调用的步骤与最终汇总不能相加。TokenDock 不启动 CLI，也不轮询[额度查询](https://antigravity.google/docs/cli/commands/usage/)。
+- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“当前版本未提供可核算用量”。不读取内部数据库或连接语言服务器补数。
+
+## 授权、归属与增量更新
+
+1. **先选来源，再扫描**。限定用户选择的目录和文件模式。历史量大时先读近期记录，后台补齐旧文件。按记录时间归属日期，不能按文件修改时间划分。时间统一存为 UTC，按用户时区生成自然日，切换时区后重新聚合。
+2. **按工作目录归属项目**。优先使用记录中已有的工作目录及用户指定的目录映射，不扫描代码库。以本机加盐的路径摘要区分同名目录，允许手动合并多个工作树。缺少信息时保留“未归属项目”或“未知模型”，不从对话猜测项目名。Antigravity 使用 Claude 模型时，工具仍为 Antigravity。
+3. **记录与进度同时提交**。授权目录保存在本机设置中。统计库仅保存时间、来源、模型、项目标识与别名、去重标识摘要、计数、解析版本、文件标识摘要和读取进度。普通文件从上次完整行继续，半行等待写完。压缩文件未变化直接跳过，有变化则流式重读并去重。文件替换或截断须重新核对旧记录，避免只追加不纠正。
+4. **监听失效仍可恢复**。优先监听活跃目录。启动、唤醒和定期校验时核对授权范围内的文件清单，达到监听上限时改用低频检查。暂停即停止读取。清除来源时同时移除派生记录、进度和授权设置，避免随后自动重建。
+
+## 核算样例
+
+下列均为合成样例，供确认方案后编写测试。
+
+| 场景 | 期望结果 |
+| --- | --- |
+| Codex 一次输入 100，含缓存 70，输出 20，含推理 8 | 共 120。归档和压缩后重读仍为 120 |
+| Codex 从零开始的累计序列为 100、100、160，最后一次发生在次日 | 首日 100，次日 60。缺少起点时标明历史不完整 |
+| Claude Code 同一响应先写输出 2，最终为 12。新输入 10、读缓存 40、写缓存 5 | 最终共 67，仅算一个响应 |
+| Antigravity 已验证分列格式中新输入 10、读缓存 90、输出 8，两份日志各写了一次 | 共 108。同样数值若格式语义无法确定，则标为未核实 |
+| 同一项目有上述三条独立响应，分别为 120、67 和 108。其中 Antigravity 也使用 Claude 模型 | 项目合计 295。按工具拆分仍是三条，按模型筛选不能把 Antigravity 再计入 Claude Code |
+| 只有额度剩余 65%，或者某来源没有使用量字段 | 不折算 Token，合计注明缺少该来源 |
+| 首次扫描中断、重复启动、文件最后一行未写完 | 恢复后与同一批完整记录的一次性核算相等，不会重复或漏掉最后一行 |
