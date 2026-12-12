@@ -6,7 +6,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kar1hsu/TokenDock/internal/monitor"
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
@@ -152,7 +151,60 @@ func tableCounts(c usage.Counts, total int64, col s.Color, speed *usage.Rate, ac
 	})
 }
 
-func (v *view) rankings(page int, r usage.Report, o choices, rates *usage.Rates, d *monitor.Snapshot, f usage.Filter) {
+// Keep the scroll container alive across rate ticks, scan progress and
+// usage updates. A different period, filter or editor is a different list.
+func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
+	type layout struct {
+		filter               usage.Filter
+		live, editing, empty bool
+	}
+	ui.DynamicOn(func() layout {
+		if page == projects && v.editing.Get() != "" {
+			return layout{editing: true}
+		}
+		state := data.Get()
+		if state == nil || len(state.totals.ByTool) == 0 && (state.rates == nil || len(state.rates.ByTool) == 0) {
+			return layout{empty: true}
+		}
+		return layout{filter: state.filter, live: state.rates != nil}
+	}, func(k layout) {
+		if k.empty {
+			ui.Dynamic(func() {
+				if d := v.current(); d != nil {
+					v.empty(d)
+				} else {
+					ui.Text("正在打开本地索引…").Style(caption)
+				}
+			})
+			return
+		}
+		if k.editing {
+			ui.ScrollView().Style(grow, s.MinHeight(0)).Children(func() {
+				ui.Dynamic(func() {
+					if d := v.current(); d != nil {
+						v.aliasEditor(d)
+					}
+				})
+			})
+			return
+		}
+		label := "模型"
+		if page == projects {
+			label = "项目"
+		}
+		tableHeader(label, k.live)
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.PaddingBottom(15)).Children(func() {
+			ui.Dynamic(func() {
+				if state := data.Get(); state != nil {
+					v.rankingRows(page, state)
+				}
+			})
+		})
+	})
+}
+
+func (v *view) rankingRows(page int, state *statsReport) {
+	d, f, r, o, rates := state.snapshot, state.filter, state.totals, state.options, state.rates
 	type item struct {
 		name      string
 		count     usage.Counts
@@ -173,7 +225,7 @@ func (v *view) rankings(page int, r usage.Report, o choices, rates *usage.Rates,
 		}
 		active = f.Report(rows, d.Time)
 	}
-	label, ic := "模型", cubeIcon
+	ic := cubeIcon
 	if page == models {
 		for name, c := range r.ByModel {
 			it := item{name: name, count: c}
@@ -185,7 +237,7 @@ func (v *view) rankings(page int, r usage.Report, o choices, rates *usage.Rates,
 			items = append(items, it)
 		}
 	} else {
-		label, ic = "项目", folderIcon
+		ic = folderIcon
 		for p, c := range r.ByProject {
 			it := item{name: o.nameByID[p.ID], count: c}
 			if rates != nil {
@@ -205,35 +257,32 @@ func (v *view) rankings(page int, r usage.Report, o choices, rates *usage.Rates,
 		}
 		return items[i].count.Total() > items[j].count.Total()
 	})
-	tableHeader(label, rates != nil)
-	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.PaddingBottom(15)).Children(func() {
-		for _, it := range items {
-			b := ui.ButtonBase().Label("筛选 "+it.name).Style(tableStyle, s.Height(54)).OnClick(func() {
-				if page == projects {
-					v.project.Set(it.name)
-				} else {
-					v.model.Set(it.name)
-				}
-				v.navigate(overview)
-			})
-			b.Children(func() {
-				ui.Row().Style(row, equal, s.Gap(10), s.TextColor(muted)).Children(func() {
-					icon(ic, 18)
-					word(it.name, 13, s.Medium, ink).Style(grow).Tooltip(it.name)
-				})
-				tableCounts(it.count, r.Total(), flame, it.speed, it.monitored)
-				icon(chevron, 13)
-			})
-		}
-		ui.Box().Style(line)
-		ui.Row().Style(tableStyle, s.Height(52)).Children(func() {
-			label := "合计"
-			if rates != nil {
-				label = "全部"
+	for _, it := range items {
+		b := ui.ButtonBase().Label("筛选 "+it.name).Style(tableStyle, s.Height(54)).OnClick(func() {
+			if page == projects {
+				v.project.Set(it.name)
+			} else {
+				v.model.Set(it.name)
 			}
-			word(label, 13, s.Semibold, ink).Style(equal)
-			tableCounts(r.Counts, r.Total(), bodyText, total, tracking(d, f.Tool))
-			ui.Box().Style(s.Width(13))
+			v.navigate(overview)
 		})
+		b.Children(func() {
+			ui.Row().Style(row, equal, s.Gap(10), s.TextColor(muted)).Children(func() {
+				icon(ic, 18)
+				word(it.name, 13, s.Medium, ink).Style(grow).Tooltip(it.name)
+			})
+			tableCounts(it.count, r.Total(), flame, it.speed, it.monitored)
+			icon(chevron, 13)
+		})
+	}
+	ui.Box().Style(line)
+	ui.Row().Style(tableStyle, s.Height(52)).Children(func() {
+		label := "合计"
+		if rates != nil {
+			label = "全部"
+		}
+		word(label, 13, s.Semibold, ink).Style(equal)
+		tableCounts(r.Counts, r.Total(), bodyText, total, tracking(d, f.Tool))
+		ui.Box().Style(s.Width(13))
 	})
 }

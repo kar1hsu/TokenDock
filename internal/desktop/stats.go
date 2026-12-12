@@ -159,11 +159,28 @@ func (v *view) controls(mode *ui.Signal[measure], pref *ui.Signal[speedKind]) {
 	})
 }
 
-func (v *view) report(d *monitor.Snapshot, f usage.Filter) (usage.Report, *usage.Rates) {
-	r := f.Report(d.Rows, d.Time)
-	if v.period.Get() != livePeriod {
-		return r, nil
+// The title and table use the same filtered snapshot on every refresh.
+type statsReport struct {
+	snapshot *monitor.Snapshot
+	options  choices
+	filter   usage.Filter
+	totals   usage.Report
+	rates    *usage.Rates
+}
+
+func (v *view) report() *statsReport {
+	d := v.current()
+	if d == nil {
+		return nil
 	}
+	o := options(d)
+	f := v.filter(o)
+	r := f.Report(d.Rows, d.Time)
+	result := &statsReport{snapshot: d, options: o, filter: f, totals: r}
+	if v.period.Get() != livePeriod {
+		return result
+	}
+
 	recent := f.Rates(d.Recent, d.Now())
 	// A live window can cross midnight before the first record of today.
 	// Keep yesterday's active rows visible, without adding to today's totals.
@@ -177,28 +194,28 @@ func (v *view) report(d *monitor.Snapshot, f usage.Filter) (usage.Report, *usage
 			r.ByProject[k] = usage.Counts{}
 		}
 	}
-	return r, &recent
+	result.rates = &recent
+	return result
 }
 
 func (v *view) statsPage(page int) {
+	data := ui.NewMemo(v.report)
 	mode := ui.NewSignal(totalView)
 	pref := ui.NewSignal(automatic)
 	size := ui.Current().Size()
 	compact := func() bool { return size.Get().Height < 675 }
 	ui.Row().Style(row, s.NoShrink(true), s.Height(108), s.When(compact, s.Height(92))).Children(func() {
 		ui.Dynamic(func() {
-			d := v.current()
-			if d == nil {
+			state := data.Get()
+			if state == nil {
 				return
 			}
-			f := v.filter(options(d))
-			if page == overview && v.period.Get() == livePeriod {
-				rates := f.Rates(d.Recent, d.Now())
-				speedHeader(&rates, tracking(d, f.Tool), pref, false)
+			d, f, report, rates := state.snapshot, state.filter, state.totals, state.rates
+			if page == overview && rates != nil {
+				speedHeader(rates, tracking(d, f.Tool), pref, false)
 				return
 			}
 			dates := dateRange(d.Time, f.Days)
-			report, rates := v.report(d, f)
 			if rates != nil {
 				dates = "近 60 秒速度与今日用量"
 			}
@@ -239,27 +256,20 @@ func (v *view) statsPage(page int) {
 		})
 		v.controls(mode, pref)
 	})
+	if page != overview {
+		v.rankings(page, data)
+		return
+	}
 	ui.Dynamic(func() {
-		d := v.current()
-		if d == nil {
+		state := data.Get()
+		if state == nil {
 			ui.Text("正在打开本地索引…").Style(caption)
 			return
 		}
-		if page == projects && v.editing.Get() != "" {
-			ui.ScrollView().Style(grow, s.MinHeight(0)).Children(func() { v.aliasEditor(d) })
-			return
-		}
-		o := options(d)
-		f := v.filter(o)
-		r, rates := v.report(d, f)
+		d, f, r, rates := state.snapshot, state.filter, state.totals, state.rates
 		// A message can arrive before today's first token usage record.
-		live := rates != nil && (len(rates.ByTool) > 0 || page == overview && anySpeeds(rates))
-		if len(r.ByTool) == 0 && !live {
+		if len(r.ByTool) == 0 && (rates == nil || !anySpeeds(rates)) {
 			v.empty(d)
-			return
-		}
-		if page != overview {
-			v.rankings(page, r, o, rates, d, f)
 			return
 		}
 		m := mode.Get()
