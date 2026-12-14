@@ -13,6 +13,16 @@ END;
 CREATE TEMP TRIGGER IF NOT EXISTS moved_origin AFTER UPDATE ON session_projects BEGIN
   INSERT INTO report_changes VALUES('@origins') ON CONFLICT DO NOTHING;
 END;
+-- Project links can arrive after all usage was imported. Only replay the
+-- associated turns. A changed link is replaced in the same transaction.
+CREATE TEMP TRIGGER IF NOT EXISTS linked_workspace AFTER INSERT ON gravity_projects BEGIN
+  INSERT INTO report_changes SELECT turn_id FROM turn_info
+    WHERE tool='antigravity' AND session_id=NEW.session_id ON CONFLICT DO NOTHING;
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS unlinked_workspace AFTER DELETE ON gravity_projects BEGIN
+  INSERT INTO report_changes SELECT turn_id FROM turn_info
+    WHERE tool='antigravity' AND session_id=OLD.session_id ON CONFLICT DO NOTHING;
+END;
 CREATE TEMP TRIGGER IF NOT EXISTS new_turn AFTER INSERT ON turn_info BEGIN
   INSERT INTO report_changes VALUES(NEW.turn_id) ON CONFLICT DO NOTHING;
 END;

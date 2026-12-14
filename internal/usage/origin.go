@@ -1,11 +1,46 @@
 package usage
 
 import (
+	"encoding/json"
+	"net/url"
 	"path"
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
+
+// WorkspaceProject resolves a single local Antigravity workspace to the
+// same key as a Codex/Claude cwd. Never visit the directory or fall back
+// to a basename, project title or the first of several possible roots.
+func WorkspaceProject(salt, uris string) Project {
+	var roots []string
+	if len(uris) > 65536 || !utf8.ValidString(uris) || json.Unmarshal([]byte(uris), &roots) != nil || len(roots) != 1 {
+		return Project{}
+	}
+	u, err := url.Parse(roots[0])
+	if err != nil || u.Scheme != "file" || u.Opaque != "" || u.User != nil ||
+		(u.Host != "" && !strings.EqualFold(u.Host, "localhost")) ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return Project{}
+	}
+	dir := u.Path
+	if !utf8.ValidString(dir) || strings.ContainsAny(dir, `\`) || strings.IndexFunc(dir, unicode.IsControl) >= 0 ||
+		!strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, "//") || strings.Contains("/"+dir+"/", "/../") {
+		return Project{}
+	}
+	// file:///C:/... is a drive path even when inspecting Windows
+	// exports on macOS. Preserve the host's existing cwd normalization.
+	if len(dir) >= 4 && dir[2:4] == ":/" && ('A' <= dir[1] && dir[1] <= 'Z' || 'a' <= dir[1] && dir[1] <= 'z') {
+		dir = dir[1:]
+	}
+	project := (&Parser{Salt: salt}).project(dir)
+	if project.Name == "" {
+		return Project{}
+	}
+	return project
+}
 
 // Logs can be moved between machines. Recognise drive and UNC paths
 // independent of the host OS while keeping native Windows digests stable.

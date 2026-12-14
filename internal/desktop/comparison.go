@@ -68,7 +68,10 @@ func answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode])
 			if x == nil {
 				return
 			}
-			if x.Unassigned > 0 {
+			if x.Tool == usage.Gravity && x.BackgroundThreads > 0 {
+				word(fmt.Sprintf("%d 个后台任务", x.BackgroundThreads), 12, s.Regular, muted).
+					Tooltip(fmt.Sprintf("有 %d 条用量只能确认所属会话，不分摊到具体问答。", x.Unassigned) + backgroundHint(x.Metrics))
+			} else if x.Unassigned > 0 {
 				word(fmt.Sprintf("%d 条仅计入会话", x.Unassigned), 11, s.Medium, warning).Tooltip("暂时无法确认对应的主问答，这些用量只计入会话和全局总量。")
 			} else if mode.Get() == showList {
 				word(fmt.Sprintf("%d 次", x.Questions), 12, s.Regular, muted)

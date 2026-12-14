@@ -103,6 +103,7 @@ func TestGravityGrantBackfillAndRevocation(t *testing.T) {
 		t.Fatal("accepted without a source")
 	}
 	check(t, s.Enable(ctx, usage.Gravity, ""))
+	check(t, s.SetNativeTiming(ctx, false))
 	save(t, home, gravityTranscript, gravityLines)
 	save(t, home, strings.Replace(gravityTranscript, "_full", "", 1), gravityLines)
 	checkSpeed := func(want float64) {
@@ -155,9 +156,12 @@ func TestGravityGrantBackfillAndRevocation(t *testing.T) {
 	scan(t, s, usage.Gravity)
 	checkSpeed(50)
 	check(t, s.Clear(ctx, usage.Gravity))
+	if sum(t, s) != 0 {
+		t.Fatal("source retained usage after clearing")
+	}
 	check(t, s.Enable(ctx, usage.Gravity, ""))
 	scan(t, s, usage.Gravity)
-	checkSpeed(0)
+	checkSpeed(50)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("client database affected")
 	}

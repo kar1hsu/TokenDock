@@ -27,7 +27,7 @@ func (v *view) activityPage() {
 				ui.Row().Style(row, s.NoShrink(true), s.Height(90), s.When(compact, s.Height(78))).Children(func() {
 					ui.Dynamic(func() {
 						x := c.selection.Get()
-						title := focusTitle(x)
+						title := focusTitle(x, c.book.Get())
 						ui.Column().Style(equal, s.Gap(6)).Children(func() {
 							word(title, 21, s.Semibold, ink).Style(s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(title)
 							sub := selectionDetail(x, c.book.Get())
@@ -364,8 +364,9 @@ func (c *scopeView) answers(id string) {
 					})
 					metricCells(a.Metrics)
 				})
-			}).RowHeight(47).KeepOffset(func() bool { return c.focus.Get().Turn == "" && a.scroll.Y() == 0 }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-			list.Label("问答列表").TrackScroll(a.scroll)
+			}).RowHeight(47).RowStyle(scrollInset).KeepOffset(func() bool { return c.focus.Get().Turn == "" && a.scroll.Y() == 0 }).
+				Style(scrollArea, s.Basis(0))
+			list.Label("问答列表").ScrollbarStyle(scrollBar).TrackScroll(a.scroll)
 			// A chart selection should be visible when returning to the
 			// table. Ordinary tab changes restore the exact reading offset.
 			if a.revealTurn {

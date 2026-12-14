@@ -10,50 +10,6 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-func TestNativeTimingConsent(t *testing.T) {
-	d := demo(time.Date(2026, 12, 14, 16, 40, 30, 0, time.Local))
-	v := newView()
-	v.apply(d)
-	v.page.Set(sources)
-	var cmds []monitor.Command
-	v.send = func(cmd monitor.Command) bool { cmds = append(cmds, cmd); return true }
-	uiTest := ui.NewTester(v.main, 884, 612)
-	tap(t, uiTest, "开启 Antigravity 原生计时")
-	snapshot(t, "native-consent", uiTest.Image())
-	tap(t, uiTest, "取消")
-	if len(cmds) != 0 {
-		t.Fatal("granted without confirmation")
-	}
-	tap(t, uiTest, "开启 Antigravity 原生计时")
-	tap(t, uiTest, "允许只读计时")
-	if len(cmds) != 1 || cmds[0].Tool != usage.Gravity || cmds[0].Action != monitor.EnableNativeTiming {
-		t.Fatal(cmds)
-	}
-	next := demo(d.Time)
-	src := next.Sources[usage.Gravity]
-	src.NativeTiming, src.TimedSteps, src.EligibleSteps = true, 117, 120
-	next.Sources[usage.Gravity] = src
-	v.apply(next)
-	uiTest.Frame()
-	if !uiTest.HasText("原生计时   117 / 120 条回复") {
-		t.Fatal(uiTest.Texts())
-	}
-	snapshot(t, "native-enabled", uiTest.Image())
-	tap(t, uiTest, "关闭 Antigravity 原生计时")
-	if len(cmds) != 2 || cmds[1].Action != monitor.DisableNativeTiming || cmds[1].Tool != usage.Gravity {
-		t.Fatal(cmds)
-	}
-	next = demo(d.Time)
-	src = next.Sources[usage.Gravity]
-	src.Folder = "/selected/brain"
-	next.Sources[usage.Gravity] = src
-	v.apply(next)
-	uiTest.Frame()
-	if uiTest.HasText("开启计时") || uiTest.HasText("关闭计时") || len(uiTest.Untracked()) > 0 {
-		t.Fatal(uiTest.Texts(), uiTest.Untracked())
-	}
-}
-
 func timedView(clock usage.ClockKind) *monitor.Snapshot {
 	now := time.Date(2026, 12, 14, 16, 40, 30, 0, time.Local)
 	snap := demo(now)

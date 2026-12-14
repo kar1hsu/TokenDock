@@ -19,6 +19,14 @@ import (
 // The native database is never a directory source. A granted, default brain
 // transcript can nominate just its own sibling database in the same client.
 func (s *Store) nativePath(item candidate) string {
+	id := s.nativeSession(item)
+	if id == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(item.root.Path), "conversations", id+".db")
+}
+
+func (s *Store) nativeSession(item candidate) string {
 	if item.root.Tool != usage.Gravity || !item.root.Allow(item.rel, false) {
 		return ""
 	}
@@ -43,7 +51,7 @@ func (s *Store) nativePath(item candidate) string {
 	if !filepath.IsLocal(id + ".db") {
 		return ""
 	}
-	return filepath.Join(base, "conversations", id+".db")
+	return id
 }
 
 type dbStamp struct{ size, modified int64 }
@@ -53,78 +61,134 @@ func stamp(info fs.FileInfo) dbStamp { return dbStamp{info.Size(), info.ModTime(
 // Immutable readers must never see a partially committed native write.
 // Defer the optional lookup until the next scan if there is an active log.
 func nativeStat(path string) (fs.FileInfo, error) {
+	info, _, err := nativeFiles(path, false)
+	return info, err
+}
+
+func nativeFiles(path string, allowWAL bool) (fs.FileInfo, fs.FileInfo, error) {
 	if path == "" || checkDir(filepath.Dir(path)) != nil {
-		return nil, ErrFolder
+		return nil, nil, ErrFolder
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || !localEntry(path, info) || info.Size() < 100 {
-		return nil, ErrFolder
+		return nil, nil, ErrFolder
 	}
+	var wal fs.FileInfo
 	for _, suffix := range []string{"-wal", "-journal"} {
 		side, err := os.Lstat(path + suffix)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || !side.Mode().IsRegular() || !localEntry(path+suffix, side) || side.Size() != 0 {
-			return nil, ErrFolder
+		if err != nil || !side.Mode().IsRegular() || !localEntry(path+suffix, side) {
+			return nil, nil, ErrFolder
+		}
+		if side.Size() != 0 {
+			if !allowWAL || suffix != "-wal" || side.Size() < 32 || side.Size() > 64<<20 {
+				return nil, nil, ErrFolder
+			}
+			wal = side
 		}
 	}
-	return info, nil
+	return info, wal, nil
 }
 
-// SQLite sees a single, already-verified read-only file handle. It cannot
-// resolve another filename, open a sidecar, or write even a journal.
-type clockFS struct {
+// Only handles explicitly opened and checked by TokenDock are visible to
+// SQLite. No other file (including a shared memory file) can be opened.
+type nativeFS map[string]nativeHandle
+
+type nativeHandle struct {
 	file *os.File
 	info fs.FileInfo
 }
 
-type clockFile struct {
+type nativeFile struct {
 	*io.SectionReader
 	info fs.FileInfo
 }
 
-func (f clockFile) Stat() (fs.FileInfo, error) { return f.info, nil }
-func (f clockFile) Close() error               { return nil }
+func (f nativeFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f nativeFile) Close() error               { return nil }
 
-func (v clockFS) Open(name string) (fs.File, error) {
-	if name != "clock.db" {
+func (v nativeFS) Open(name string) (fs.File, error) {
+	h, ok := v[name]
+	if !ok {
 		return nil, fs.ErrNotExist
 	}
-	return clockFile{io.NewSectionReader(v.file, 0, v.info.Size()), v.info}, nil
+	return nativeFile{io.NewSectionReader(h.file, 0, h.info.Size()), h.info}, nil
 }
 
-// Native payloads can contain much more than timing. Request only bounded
-// metadata for confirmed transcript steps and skip unrecognised encodings.
-func nativeClocks(ctx context.Context, path string, before fs.FileInfo, steps []plannerResponse) ([]usage.Timing, error) {
+func sameNativeFile(a, b fs.FileInfo) bool {
+	return a == nil && b == nil || a != nil && b != nil && os.SameFile(a, b) && stamp(a) == stamp(b)
+}
+
+func readNativeDB(ctx context.Context, path string, before, wal fs.FileInfo, read func(context.Context, *sql.DB) error) error {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer root.Close()
-	f, err := root.Open(filepath.Base(path))
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !os.SameFile(before, info) || stamp(info) != stamp(before) || !singleLink(f, info) {
-		return nil, ErrFolder
+	handles := nativeFS{}
+	for suffix, expected := range map[string]fs.FileInfo{"": before, "-wal": wal} {
+		if expected == nil {
+			continue
+		}
+		f, err := root.Open(filepath.Base(path) + suffix)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !sameNativeFile(expected, info) || !singleLink(f, info) {
+			return ErrFolder
+		}
+		handles["source.db"+suffix] = nativeHandle{f, info}
 	}
 
-	name, fsys, err := vfs.New(clockFS{f, info})
+	name, fsys, err := vfs.New(handles)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer fsys.Close()
-	db, err := sql.Open("sqlite", "file:clock.db?mode=ro&immutable=1&vfs="+name+"&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=temp_store(2)&_pragma=busy_timeout(0)")
+	mode := "&immutable=1"
+	if wal != nil {
+		// On this private read-only VFS, exclusive mode keeps SQLite's
+		// WAL index in memory. VFS locks are no-ops on the host files.
+		mode = "&_pragma=locking_mode(EXCLUSIVE)"
+	}
+	db, err := sql.Open("sqlite", "file:source.db?mode=ro&vfs="+name+mode+"&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=temp_store(2)&_pragma=busy_timeout(0)")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	if err := read(ctx, db); err != nil {
+		return err
+	}
+	after, nextWAL, err := nativeFiles(path, wal != nil)
+	if err != nil || !sameNativeFile(before, after) || !sameNativeFile(wal, nextWAL) {
+		return ErrFolder
+	}
+	return ctx.Err()
+}
+
+// Native payloads can contain much more than timing. Request only bounded
+// metadata for confirmed transcript steps and skip unrecognised encodings.
+func nativeClocks(ctx context.Context, path string, before fs.FileInfo, steps []plannerResponse) ([]usage.Timing, error) {
+	var clocks []usage.Timing
+	err := readNativeDB(ctx, path, before, nil, func(ctx context.Context, db *sql.DB) error {
+		var err error
+		clocks, err = readClocks(ctx, db, steps)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return clocks, nil
+}
+
+func readClocks(ctx context.Context, db *sql.DB, steps []plannerResponse) ([]usage.Timing, error) {
 	var tables int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_list WHERE schema='main' AND type='table' AND name IN ('steps','gen_metadata')`).Scan(&tables); err != nil {
 		return nil, err
@@ -177,10 +241,6 @@ func nativeClocks(ctx context.Context, path string, before fs.FileInfo, steps []
 			seen[id] = len(clocks)
 			clocks = append(clocks, timing)
 		}
-	}
-	after, err := nativeStat(path)
-	if err != nil || !os.SameFile(before, after) || stamp(before) != stamp(after) {
-		return nil, ErrFolder
 	}
 	return slices.DeleteFunc(clocks, func(c usage.Timing) bool { return c.Millis == 0 }), nil
 }

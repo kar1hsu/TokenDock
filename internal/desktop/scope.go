@@ -179,20 +179,31 @@ func genHint(m usage.Metrics) string {
 	return hint + backgroundHint(m)
 }
 
-func focusTitle(x usage.Selection) string {
+func focusTitle(x usage.Selection, book *usage.Activity) string {
 	if x.Scope == usage.Global {
 		return "全部会话"
 	}
 	if x.Session == nil {
 		return "等待回答"
 	}
+	title := sessionTitle(x.Session)
+	home := x.Session.Home
+	if book != nil && home.ID != "unknown" {
+		for i := range book.Sessions {
+			other := book.Sessions[i].Home
+			if other.Name == home.Name && other.ID != home.ID {
+				title += " " + localTag(home.ID)
+				break
+			}
+		}
+	}
 	if x.Scope == usage.Conversation {
-		return fmt.Sprintf("%s · %d 次问答", sessionTitle(x.Session), x.Session.Questions)
+		return fmt.Sprintf("%s · %d 次问答", title, x.Session.Questions)
 	}
 	if x.Answer == nil {
 		return "缺少问答标识"
 	}
-	return fmt.Sprintf("%s · 第 %d 问", sessionTitle(x.Session), x.Number)
+	return fmt.Sprintf("%s · 第 %d 问", title, x.Number)
 }
 
 // Example activity uses the same fictional token counts as the trend page.

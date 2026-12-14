@@ -70,27 +70,6 @@ func sourceNotes(src monitor.Source) (string, string) {
 
 func (v *view) sourcePage() {
 	confirm := ui.NewSignal(usage.Tool(""))
-	timing := ui.NewSignal(false)
-	ui.DialogBase(timing, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(black.Alpha(.2)))
-		panel.Style(popStyle, s.Width(402), s.Gap(13), s.Padding(22))
-		ui.Row().Style(row, s.Gap(10)).Children(func() {
-			toolIcon(usage.Gravity, 28)
-			word("开启 Antigravity 原生计时？", 16, s.Semibold, ink)
-		})
-		ui.Text("额外只读访问默认 brain 目录同级的 conversations 文件夹，仅匹配已有日志对应的 .db 文件。").Style(s.TextColor(bodyText), s.FontSize(13), s.LineHeight(1.55))
-		ui.Text("核对步骤时间和用量，提取首字等待与流式时长。不保存正文，不修改客户端。关闭后移除本机计时，保留用量。").Style(caption, s.LineHeight(1.55))
-		v.dialogError()
-		ui.Row().Style(row, s.MarginTop(4), s.Gap(6)).Children(func() {
-			ui.Spacer()
-			action("取消", nil, soft, func() { timing.Set(false) })
-			action("允许只读计时", nil, strong, func() {
-				if v.submit(monitor.Command{Action: monitor.EnableNativeTiming, Tool: usage.Gravity}) {
-					timing.Set(false)
-				}
-			})
-		})
-	})
 	ui.DialogFor(confirm, func(t usage.Tool, panel ui.Element) {
 		panel.Style(popStyle, s.Width(382), s.Gap(14), s.Padding(22))
 		ui.Row().Style(row).Children(func() {
@@ -127,12 +106,12 @@ func (v *view) sourcePage() {
 			}
 		})
 	})
-	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 2, 22, 0)).TrackScroll(v.sourceScroll).Children(func() {
+	ui.ScrollView().Label("来源列表").ScrollbarStyle(scrollBar).Style(scrollArea, scrollInset, s.PaddingBottom(22)).TrackScroll(v.sourceScroll).Children(func() {
 		ui.Box().Style(line)
 		for _, t := range usage.Tools {
 			ui.Dynamic(func() {
 				if snap := v.live.Get(); snap != nil {
-					v.sourceRow(t, snap.Sources[t], confirm, timing)
+					v.sourceRow(t, snap.Sources[t], confirm)
 				}
 			})
 			ui.Box().Style(line)
@@ -148,7 +127,8 @@ func (v *view) sourcePage() {
 		ui.Text("“开启”使用默认路径。“选目录”仅授权选中的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
 	})
 }
-func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal[usage.Tool], timing *ui.Signal[bool]) {
+
+func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal[usage.Tool]) {
 	ui.Row().Style(row, s.Padding(22, 2), s.Gap(18), s.NoShrink(true)).Children(func() {
 		toolIcon(tool, 40)
 		ui.Column().Style(grow, s.Gap(6)).Children(func() {
@@ -162,6 +142,10 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 				path = defaultPath(tool)
 			}
 			word(path, 12, s.Regular, muted).Tooltip(path)
+			if tool == usage.Gravity && !src.Authorized {
+				word("默认关联项目并开启原生计时，只读本机数据，可分别关闭。", 11, s.Regular, muted).
+					Tooltip("仅为已匹配的会话读取同级 conversation_summaries.db 中的工作区和父会话，以及 conversations 中的回复计时。选目录只读日志。")
+			}
 			if src.Authorized {
 				hint := fmt.Sprintf("%d 个日志文件", src.Files)
 				if src.Updated > 0 {
@@ -176,13 +160,11 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 				}
 				word(hint, 11, s.Regular, muted).Tooltip(hint)
 				if tool == usage.Gravity {
-					info := "可额外授权读取同一会话的原生计时"
 					if src.Folder != "" {
-						info = "自选目录仅统计用量，原生计时仅支持默认目录"
-					} else if src.NativeTiming {
-						info = fmt.Sprintf("原生计时   %d / %d 条回复", src.TimedSteps, src.EligibleSteps)
+						word("自选目录仅使用日志内的信息", 11, s.Regular, muted)
+					} else {
+						v.gravityOptions(src)
 					}
-					word(info, 11, s.Medium, muted).Tooltip("只读匹配本机数据库。缺少时长、正在写入或校验未通过的回复仅计入用量。")
 				}
 				if notes, details := sourceNotes(src); notes != "" {
 					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Tooltip(details).Children(func() {
@@ -201,24 +183,49 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 			action("开启", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool}) }).Label("开启 " + tool.Name())
 			return
 		}
-		if tool == usage.Gravity && src.Folder == "" {
-			if src.NativeTiming {
-				action("关闭计时", nil, quiet, func() {
-					v.submit(monitor.Command{Action: monitor.DisableNativeTiming, Tool: tool})
-				}).Label("关闭 Antigravity 原生计时").Tooltip("移除本机原生计时，保留 Token 用量")
-			} else if src.Enabled {
-				action("开启计时", nil, soft, func() {
-					v.errorText.Set("")
-					timing.Set(true)
-				}).Label("开启 Antigravity 原生计时")
-			}
-		}
 		action("清除", nil, quiet, func() { v.errorText.Set(""); confirm.Set(tool) }).Label("清除 " + tool.Name())
 		if src.Enabled {
 			action("暂停", nil, soft, func() { v.submit(monitor.Command{Action: monitor.Pause, Tool: tool}) }).Label("暂停 " + tool.Name())
 		} else {
 			action("继续", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool, Folder: src.Folder}) }).Label("继续 " + tool.Name())
 		}
+	})
+}
+
+// Keep the controls in place when a count changes or one option is off.
+// The worker owns the persisted state. Only a user edit submits a command.
+func (v *view) gravityOptions(src monitor.Source) {
+	option := func(label, hint, count string, active bool, enable, disable monitor.Action) {
+		on := ui.NewSignal(active)
+		ui.Switch(on, label).Label("Antigravity "+label).Tooltip(hint).
+			Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(bodyText)).
+			Disabled(!src.Enabled).OnChange(func() {
+			cmd := disable
+			if on.Peek() {
+				cmd = enable
+			}
+			if !v.submit(monitor.Command{Tool: usage.Gravity, Action: cmd}) {
+				on.Set(!on.Peek())
+			}
+		})
+		if active && src.Updated != 0 {
+			word(count, 11, s.Regular, muted).Tooltip(hint)
+		}
+	}
+	ui.Row().Style(row, s.Gap(20), s.PaddingTop(4)).Children(func() {
+		ui.Row().Style(row, s.Width(244), s.Gap(8)).Children(func() {
+			n := fmt.Sprintf("%d 个会话", src.LinkedSessions)
+			if src.LinkedTasks > 0 {
+				n += fmt.Sprintf(" · %d 个子任务", src.LinkedTasks)
+			}
+			option("关联项目", "只读匹配 conversation_summaries.db 中的工作区和父会话。同一目录归到一个项目，子任务用量计入父会话。关闭后保留用量和计时。",
+				n, src.ProjectLinks, monitor.EnableProjectLinks, monitor.DisableProjectLinks)
+		})
+		ui.Row().Style(row, s.Gap(8)).Children(func() {
+			n := fmt.Sprintf("%d / %d 条回复", src.TimedSteps, src.EligibleSteps)
+			option("原生计时", "只读匹配 conversations 中对应回复的首字等待和流式时长。缺少可靠计时的回复仅计入用量。关闭后保留用量和项目关联。",
+				n, src.NativeTiming, monitor.EnableNativeTiming, monitor.DisableNativeTiming)
+		})
 	})
 }
 

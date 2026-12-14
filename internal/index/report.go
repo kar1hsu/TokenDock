@@ -43,15 +43,17 @@ const samples = `WITH eligible AS (
     FROM turn_links /* changed links */
     GROUP BY turn_id
 )
-SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
+SELECT e.at,e.tool,e.model,COALESCE(NULLIF(e.project_id,''),p.project_id,''),
+       CASE WHEN e.project_id='' THEN COALESCE(p.project_name,'') ELSE e.project_name END,COALESCE(a.title,''),
        e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0,
        s.enabled,COALESCE(e.session_id,''),e.turn_id,COALESCE(e.started,0),COALESCE(e.finished,0),COALESCE(e.duration,0),
-       CASE WHEN l.root_session='' THEN e.session_id ELSE COALESCE(l.root_session,'') END,COALESCE(l.root_turn,''),
+       CASE WHEN l.root_session='' THEN e.session_id ELSE COALESCE(l.root_session,p.root_session,'') END,COALESCE(l.root_turn,''),
        COALESCE(g.clock,0),COALESCE(g.first_ms,0),COALESCE(e.first_ms,0)
 FROM eligible e
 JOIN sources s ON s.tool=e.tool
 LEFT JOIN links l ON e.tool='codex' AND l.turn_id=e.turn_id
-LEFT JOIN aliases a ON a.id=e.project_id
+LEFT JOIN gravity_projects p ON e.tool='antigravity' AND p.session_id=e.session_id
+LEFT JOIN aliases a ON a.id=COALESCE(NULLIF(e.project_id,''),p.project_id)
 LEFT JOIN generation_times g ON g.rowid=(
     SELECT c.rowid FROM generation_times c JOIN events h USING(tool,file_id,event_id)
     WHERE c.tool=e.tool AND c.event_id=e.event_id AND h.turn_id=e.turn_id

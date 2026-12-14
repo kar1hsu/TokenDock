@@ -13,7 +13,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-func TestNativeTimingIsAnIndependentGrant(t *testing.T) {
+func TestDefaultMetadataOptionsRemainIndependent(t *testing.T) {
 	ctx := t.Context()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -39,12 +39,24 @@ func TestNativeTimingIsAnIndependentGrant(t *testing.T) {
 			t.Fatal(action, source.Status)
 		}
 	}
-	run(Enable, true, false)
+	run(Enable, true, true)
+	if !latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("default source missing workspace links")
+	}
+	run(DisableProjectLinks, true, true)
+	run(DisableNativeTiming, true, false)
 	if err := w.configure(ctx, Command{Tool: usage.Claude, Action: EnableNativeTiming}); err != index.ErrFolder {
 		t.Fatal("unrelated tool granted native access", err)
 	}
 	initial := latest
 	run(EnableNativeTiming, true, true)
+	if latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("timing grant expanded scope")
+	}
+	if err := w.configure(ctx, Command{Tool: usage.Codex, Action: EnableProjectLinks}); err != index.ErrFolder {
+		t.Fatal("unrelated tool enabled workspace access")
+	}
+	run(EnableProjectLinks, true, true)
 	run(Pause, false, true)
 	if initial.Sources[usage.Gravity].NativeTiming || len(db.Roots(latest.Sources[usage.Gravity].Status)) != 0 {
 		t.Fatal("mutated prior snapshot or exposed paused source")
@@ -59,8 +71,19 @@ func TestNativeTimingIsAnIndependentGrant(t *testing.T) {
 	defer db.Close()
 	w = newWorker(db)
 	run(Refresh, false, true)
+	if !latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("lost explicit workspace grant")
+	}
 	run(DisableNativeTiming, false, false)
+	if !latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("unrelated grant revoked")
+	}
+	run(DisableProjectLinks, false, false)
 	run(Enable, true, false)
+	if latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("revocation lost")
+	}
+	run(EnableProjectLinks, true, false)
 	run(EnableNativeTiming, true, true)
 	run(Clear, false, false)
 	if latest.HasSources() {

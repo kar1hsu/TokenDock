@@ -159,6 +159,15 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 			return p, err
 		}
 	}
+	if t == usage.Gravity && st.ProjectLinks && st.Folder == "" && p.Skipped == 0 {
+		changed, err := s.syncProjects(ctx, files)
+		if err != nil {
+			return p, err
+		}
+		if changed && p.Changed == 0 {
+			p.Changed = 1
+		}
+	}
 	if p.Skipped == 0 && (p.Changed != 0 || st.Updated == 0) {
 		_, err = s.db.ExecContext(ctx, "UPDATE sources SET updated=? WHERE tool=?", time.Now().Unix(), t)
 	}

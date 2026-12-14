@@ -6,10 +6,18 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-// Granting the default brain logs never implicitly authorizes a sibling.
-// Custom paths remain confined to the chosen folder. Pausing retains the
-// user's choice but stops all reads. Revoking deletes only the enrichment.
+// Both options start enabled for a new default source. Pausing preserves
+// them, while custom sources always stay confined to the chosen folder.
 func (s *Store) SetNativeTiming(ctx context.Context, on bool) error {
+	return s.setGravityAccess(ctx, on, false)
+}
+
+// Workspace grouping can be disabled independently of response timing.
+func (s *Store) SetProjectLinks(ctx context.Context, on bool) error {
+	return s.setGravityAccess(ctx, on, true)
+}
+
+func (s *Store) setGravityAccess(ctx context.Context, on, projects bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -23,7 +31,16 @@ func (s *Store) SetNativeTiming(ctx context.Context, on bool) error {
 		if !allowed {
 			return ErrFolder
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO native_sources VALUES('antigravity')`); err != nil {
+		grant := `INSERT OR IGNORE INTO native_sources VALUES('antigravity')`
+		if projects {
+			grant = `INSERT OR IGNORE INTO workspace_sources VALUES('antigravity')`
+		}
+		if _, err := tx.ExecContext(ctx, grant); err != nil {
+			return err
+		}
+	} else if projects {
+		// Keep user aliases for when the same directory is linked again.
+		if _, err = tx.ExecContext(ctx, `DELETE FROM workspace_sources WHERE tool='antigravity'`); err != nil {
 			return err
 		}
 	} else {

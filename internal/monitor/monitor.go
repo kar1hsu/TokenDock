@@ -24,6 +24,8 @@ const (
 	Alias
 	EnableNativeTiming
 	DisableNativeTiming
+	EnableProjectLinks
+	DisableProjectLinks
 )
 
 type Command struct {
@@ -156,11 +158,15 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		err = w.db.Clear(ctx, c.Tool)
 	case Alias:
 		err = w.db.SetAlias(ctx, c.ProjectID, strings.TrimSpace(c.Title))
-	case EnableNativeTiming, DisableNativeTiming:
+	case EnableNativeTiming, DisableNativeTiming, EnableProjectLinks, DisableProjectLinks:
 		if c.Tool != usage.Gravity {
 			return index.ErrFolder
 		}
-		err = w.db.SetNativeTiming(ctx, c.Action == EnableNativeTiming)
+		if c.Action == EnableProjectLinks || c.Action == DisableProjectLinks {
+			err = w.db.SetProjectLinks(ctx, c.Action == EnableProjectLinks)
+		} else {
+			err = w.db.SetNativeTiming(ctx, c.Action == EnableNativeTiming)
+		}
 	}
 	if err != nil {
 		return err
@@ -174,7 +180,7 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 	}
 	w.updateWatches(ctx)
 	if w.state.Time.IsZero() || c.Action != Refresh {
-		if c.Action == Pause || c.Action == Clear || c.Action == DisableNativeTiming {
+		if c.Action == Pause || c.Action == Clear || c.Action == DisableNativeTiming || c.Action == DisableProjectLinks {
 			w.state.Recent = nil
 			w.state.Activity = nil
 		}

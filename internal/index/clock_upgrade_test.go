@@ -129,6 +129,9 @@ func TestTimingMigrationPreservesUsageAndFillsOldClocks(t *testing.T) {
 	ALTER TABLE generation_times DROP COLUMN first_ms;
 	ALTER TABLE turn_info DROP COLUMN first_ms;
 	UPDATE files SET version=CASE tool WHEN 'codex' THEN 5 ELSE 4 END;
+	DROP TRIGGER gravity_defaults;
+	DROP TABLE gravity_projects;
+	DROP TABLE workspace_sources;
 	DROP TABLE gravity_steps;
 	DROP TABLE gravity_sync;
 	DROP TABLE native_sources;`)
@@ -139,8 +142,8 @@ func TestTimingMigrationPreservesUsageAndFillsOldClocks(t *testing.T) {
 	defer next.Close()
 	status, err := next.Status(ctx, usage.Gravity)
 	check(t, err)
-	if status.NativeTiming || !status.Authorized {
-		t.Fatal("upgrade changed grant", status)
+	if !status.NativeTiming || !status.ProjectLinks || !status.Authorized {
+		t.Fatal("missing new options for a default source", status)
 	}
 	old, err := next.Reports(ctx, now)
 	check(t, err)
@@ -150,7 +153,6 @@ func TestTimingMigrationPreservesUsageAndFillsOldClocks(t *testing.T) {
 	_, err = next.db.Exec(`CREATE TEMP TRIGGER keep_events BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'deleted usage'); END;
 	CREATE TEMP TRIGGER keep_tokens BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'updated usage'); END;`)
 	check(t, err)
-	check(t, next.SetNativeTiming(ctx, true))
 	for _, tool := range usage.Tools {
 		status, err := next.Status(ctx, tool)
 		check(t, err)

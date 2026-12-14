@@ -207,7 +207,7 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 			return state != nil && state.rates != nil && state.rates.Current().RequestSamples() > 0
 		})
 		tab := v.tabs[page]
-		ui.ScrollView().Label(label+"列表").Style(s.Grow(1), s.MinHeight(0), s.PaddingBottom(15)).TrackScroll(tab.scroll).Children(func() {
+		ui.ScrollView().Label(label+"列表").ScrollbarStyle(scrollBar).Style(scrollArea, scrollInset, s.PaddingBottom(15)).TrackScroll(tab.scroll).Children(func() {
 			rows := func() []rankItem {
 				if state := data.Get(); state != nil {
 					return tab.rankingRows(page, state)

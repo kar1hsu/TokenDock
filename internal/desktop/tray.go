@@ -132,7 +132,7 @@ func (v *view) panel() {
 				if x.Session != nil {
 					toolIcon(x.Session.Tool, 24)
 				}
-				title := focusTitle(x)
+				title := focusTitle(x, a)
 				word(title, 13, s.Semibold, ink).Style(equal).Tooltip(title)
 				if x.Scope == usage.Global {
 					word(fmt.Sprintf("%d 个会话 · %d 次问答", len(a.Sessions), x.Questions), 11, s.Regular, muted)
