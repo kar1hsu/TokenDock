@@ -16,6 +16,7 @@ type reportTab struct {
 	filter            *ui.Signal[usage.Filter]
 	history, liveMode *ui.Signal[measure]
 	pref              *ui.Signal[liveChart]
+	systemOpen        *ui.Signal[bool]
 	scroll            *ui.ScrollState
 	details           map[string]*rowDetail
 	order             map[string]int
@@ -23,13 +24,14 @@ type reportTab struct {
 
 func newReportTab() *reportTab {
 	return &reportTab{
-		period:   ui.NewSignal(livePeriod),
-		filter:   ui.NewSignal(usage.Filter{}),
-		history:  ui.NewSignal(totalView),
-		liveMode: ui.NewSignal(totalView),
-		pref:     ui.NewSignal(generation),
-		scroll:   ui.NewScrollState(),
-		details:  make(map[string]*rowDetail),
+		period:     ui.NewSignal(livePeriod),
+		filter:     ui.NewSignal(usage.Filter{}),
+		history:    ui.NewSignal(totalView),
+		liveMode:   ui.NewSignal(totalView),
+		pref:       ui.NewSignal(generation),
+		systemOpen: ui.NewSignal(false),
+		scroll:     ui.NewScrollState(),
+		details:    make(map[string]*rowDetail),
 	}
 }
 

@@ -74,6 +74,13 @@ func (v *view) activityPage() {
 	}, func() {
 		ui.Dynamic(func() {
 			if d := v.current(); d != nil {
+				if a := d.Activity; a != nil && a.Total.System.Total() > 0 {
+					ui.Column().Style(centered, s.Grow(1), s.Gap(10)).Children(func() {
+						word("暂无用户问答", 16, s.Semibold, ink)
+						word("仅有 Codex 自动审批记录，可在「模型」中查看系统后台用量。", 12, s.Regular, muted)
+					})
+					return
+				}
 				v.empty(d)
 			} else {
 				ui.Text("正在打开本地索引…").Style(caption)
@@ -182,6 +189,7 @@ func readings(m usage.Metrics, tray bool) {
 	} else if m.Partial {
 		total.badge = "部分"
 	}
+	total.hint += systemHint(m.System)
 	stats := []stat{gen, total}
 	if !tray {
 		fee := stat{"预估费用", costText(m.Cost), "", costHint(m.Cost), ""}
@@ -294,7 +302,7 @@ func detailsHeader(first string, hasRequests func() bool) {
 func metricCells(m usage.Metrics) {
 	vals := amountParts(m, short)
 	tips := amountParts(m, number)
-	hints := []string{genHint(m), totalText(m, number) + backgroundHint(m), tips[0], tips[2], costHint(m.Cost)}
+	hints := []string{genHint(m), totalText(m, number) + backgroundHint(m) + systemHint(m.System), tips[0], tips[2], costHint(m.Cost)}
 	total := totalText(m, number)
 	if len(total) > 10 {
 		total = totalText(m, short)

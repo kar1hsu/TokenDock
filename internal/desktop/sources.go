@@ -136,6 +136,9 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 				word(tool.Name(), 15, s.Semibold, ink)
 				status, color := statusOf(src)
 				ui.Row().Style(row, s.Gap(5)).Children(func() { dot(color, 6); word(status, 11, s.Medium, color) })
+				if tool == usage.Claude {
+					word("含 Claude CLI", 11, s.Regular, muted).Tooltip("统计所选 projects 目录中的命令行会话和子任务。使用自定义配置时，请核对日志目录。")
+				}
 			})
 			path := src.Folder
 			if path == "" {
@@ -148,8 +151,11 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 			}
 			if src.Authorized {
 				hint := fmt.Sprintf("%d 个日志文件", src.Files)
+				if src.LastEvent > 0 {
+					hint += "   ·   最近用量 " + localStamp(src.LastEvent)
+				}
 				if src.Updated > 0 {
-					hint += "   ·   上次更新 " + time.Unix(src.Updated, 0).Format("01/02 15:04")
+					hint += "   ·   索引更新 " + time.Unix(src.Updated, 0).Format("01/02 15:04")
 				}
 				if src.Missing || src.Skipped > 0 || src.Failed {
 					hint = "检查目录与权限后刷新。保留上次成功读取的记录。"

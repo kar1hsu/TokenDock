@@ -34,6 +34,14 @@ func (t Tool) Name() string {
 
 func (t Tool) Valid() bool { return t == Codex || t == Claude || t == Gravity }
 
+const AutoReviewModel = "codex-auto-review"
+
+// Only Codex's explicit approval model belongs to the system subtotal.
+// A parent thread, an unknown price or a similar name is not sufficient.
+func IsSystemReview(tool Tool, model string) bool {
+	return tool == Codex && (strings.EqualFold(model, AutoReviewModel) || strings.EqualFold(model, "openai/"+AutoReviewModel))
+}
+
 // Missing distinguishes optional fields a client omitted from measured zeros.
 type Missing uint8
 
@@ -197,12 +205,24 @@ type Filter struct {
 
 type Report struct {
 	Totals
+	System    SystemUsage
 	Slots     []Totals
 	Recorded  []bool
 	ByTool    map[Tool]Totals
 	ByModel   map[string]Totals
 	ByProject map[Project]Totals
 	Partial   bool
+}
+
+// SystemUsage stays outside user totals, pricing coverage and generation clocks.
+type SystemUsage struct {
+	Counts
+	Partial bool
+}
+
+func (s *SystemUsage) add(c Counts, partial bool) {
+	s.Counts = s.Counts.Plus(c)
+	s.Partial = s.Partial || partial
 }
 
 func (f Filter) Report(data []Bucket, now time.Time) Report {
@@ -228,6 +248,10 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 				continue
 			}
 			ix = b.Hour
+		}
+		if IsSystemReview(b.Tool, b.Model) {
+			r.System.add(b.Counts, b.Partial)
+			continue
 		}
 		r.Recorded[ix] = true
 		r.Slots[ix] = r.Slots[ix].Plus(b.Totals)

@@ -175,6 +175,7 @@ func (r *statsReport) selected(pref liveChart) liveChart {
 // Reserve that space in the transparent layer so the bubble opens below
 // the reading. Keep the built-in hover delay, keyboard focus and dismissal.
 func readingTip(anchor ui.Element, title, detail string) {
+	detail = strings.TrimSpace(detail)
 	ui.TooltipBase(anchor, strings.TrimSpace(title+"\n"+detail), func(tip ui.Element) {
 		tip.Style(s.MinHeight(anchor.Bounds().Y), s.MaxWidth(360), s.PaddingX(10))
 		ui.Column().Style(popStyle, s.Padding(10, 13), s.Gap(5), s.Radius(10)).Children(func() {
@@ -243,7 +244,7 @@ func speedHeader(state *statsReport, tab *reportTab) {
 					value = breakdown(c.Total(), c.Partial, glance)
 				}
 				title = "今日总量 · " + breakdown(c.Total(), c.Partial, number) + " tok"
-				hint = "包含缓存读取和推理用量。点击查看今日累计用量。"
+				hint = "包含缓存读取和推理用量。点击查看今日累计用量。" + systemHint(c.System)
 			} else {
 				status = "待记录"
 				hint = "今日尚未收到用量记录。"

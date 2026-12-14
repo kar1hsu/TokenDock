@@ -9,7 +9,7 @@
 | 来源 | 用户可授权的本地范围 | 计入依据 |
 | --- | --- | --- |
 | Codex 桌面端、CLI | `~/.codex/sessions/` 与 `~/.codex/archived_sessions/` 下的会话 `.jsonl`、`.jsonl.zst` | 优先使用逐响应的 `token_usage_record`，旧版本按可确认的累计差值处理 |
-| Claude Code | `~/.claude/projects/` 下的会话和子代理 `.jsonl` | 有效的 `assistant` 消息及其最终 `message.usage` |
+| Claude Code（含 CLI） | `~/.claude/projects/` 下的会话和子代理 `.jsonl` | 有效的 `assistant` 消息及其最终 `message.usage` |
 | Google Antigravity App、IDE、CLI | `~/.gemini/` 下分别为 `antigravity`、`antigravity-ide`、`antigravity-cli`，默认来源包含会话日志、项目关联和原生计时。自选目录只读日志 | 有明确用量、格式已经核实的模型步骤，按客户端标注覆盖情况 |
 
 ## 会话与问答
@@ -48,8 +48,11 @@
 [Codex 线程元数据](https://github.com/openai/codex/blob/main/codex-rs/thread-store/src/types.rs)区分线程、共享会话和父线程。TokenDock 保留每个线程的独立去重标识和累计基线，在展示时按以下规则归组。
 
 - 优先根据 `parent_thread_id`、旧版 `source.subagent.thread_spawn.parent_thread_id` 或明确的后台线程类型识别子任务。使用共享的 `session_id` 定位主会话，缺失时采用已知父线程。独立分叉的 `forked_from_id`、同名项目或相近时间都不会单独触发合并。
-- 按 `root_turn_id` 查找主问答。多次审批只增加对应问答的输入和输出，用户仍只提了一问。总览和托盘的「其中后台」是总量的子集。费用逐条计算并归入对应问答，生成速度只使用前台回复的计时。晚到的后台记录不会改变主问答的模型和排序。
-- 无法确认主问答、关联冲突或主记录尚未到达时，后台用量只计入会话和全局。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+- 按 `root_turn_id` 查找主问答。普通子任务增加对应问答的用量和费用，用户仍只提了一问。总览和托盘的「其中后台」是用户总量的子集。生成速度只使用前台回复的计时。晚到的后台记录不会改变主问答的模型和排序。
+- 仅将 Codex 来源中明确标记为 [`codex-auto-review`](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/model-provider/src/provider.rs#L98-L100) 的响应归为「系统后台」。忽略大小写，兼容 `openai/` 前缀。该小计独立于用户总量、缓存命中率、速度、模型和项目排名及定价覆盖率。去重后的原始计数保留，旧索引无需重新导入。展开「系统后台」可核对用户合计加审批量。
+- 主问答未确认时，普通子任务暂时只归入会话和全局。系统审批只关联已存在的会话，找不到所属会话时保留在全局和日期报表的系统小计中。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+
+[OpenAI 的说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)明确了使用 ChatGPT 账号登录时自动审批免费且不占套餐额度。TokenDock 不读取登录状态，分类只依据来源和明确的模型标识。[Claude Code 的审批](https://code.claude.com/docs/en/permission-modes)可以使用普通模型，企业版和 API 等场景的分类请求会计入用量。[Antigravity 的 Auto 模式](https://antigravity.google/docs/permissions/)也能自动评估命令。对这两种来源保留已有的可核算记录，不按模型名或后台身份推断费用减免。
 
 ## 速度口径
 
@@ -158,6 +161,7 @@ Codex 的独立消息计时按消息完成时间归入速度图。Antigravity �
 
 ### Claude Code
 
+- `claude` 命令行写入的[本机会话](https://code.claude.com/docs/en/how-claude-code-works)统一归到 Claude Code。若设置了 [`CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/en/env-vars)，开启来源时可选择该目录下的 `projects` 文件夹。应用只扫描已授权目录。使用 [`--no-session-persistence`](https://code.claude.com/docs/en/cli-reference) 等方式未保存到本机的会话无法统计。
 - [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，缺失时使用 `requestId`，跨工具分块、重放、主会话和子会话去重。
 - 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。优先使用有输出和停止原因的记录，再按时间和输出量选择。缺少输出时保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
 - 依照 [Anthropic 缓存口径](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)，输入总量为 `input_tokens`、`cache_read_input_tokens` 和 `cache_creation_input_tokens` 之和。缓存写入的细分时长不再加一次。
@@ -178,7 +182,7 @@ Codex 的独立消息计时按消息完成时间归入速度图。Antigravity �
 
 ## 核算样例
 
-[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。
+[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个普通后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。另一组测试先导入审批与归档，再导入 120 个用户 Token 并追加审批。用户合计保持 120，系统小计从 1,020 增至 3,040。
 
 下列均为合成样例。对应测试覆盖[会话与问答](../internal/index/activity_test.go)、[增量与全量对照](../internal/index/report_test.go)、[跨窗口选择](../internal/desktop/activity_test.go)、[滚动保持](../internal/desktop/scroll_test.go)、[解析](../internal/usage/parse_test.go)、[索引](../internal/index/scan_test.go)、[增量核算](../internal/index/accounting_test.go)、[固定分钟](../internal/usage/rate_test.go)、[回复计时](../internal/usage/message_test.go)、[计时补读与去重](../internal/index/messages_test.go)、[断点恢复](../internal/index/recent_test.go)、[按日连续绘图](../internal/desktop/trend_test.go)与[分档计价](../internal/usage/pricing_test.go)。
 

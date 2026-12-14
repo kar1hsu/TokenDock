@@ -47,6 +47,9 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 		if snap.Regrouping() {
 			return menu, "TokenDock · 正在整理项目与会话"
 		}
+		if snap.Activity != nil && snap.Activity.Total.System.Total() > 0 {
+			return menu, "TokenDock · 暂无用户问答" + systemHint(snap.Activity.Total.System)
+		}
 		return menu, "TokenDock · 暂无可核算记录"
 	}
 	x := snap.Activity.Resolve(focus)
@@ -65,7 +68,7 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 	}
 	tip += "\n" + localStamp(x.Last)
 	if x.Responses > 0 {
-		tip += " · " + totalText(x.Metrics, number) + " tok" + backgroundHint(x.Metrics)
+		tip += " · " + totalText(x.Metrics, number) + " tok" + backgroundHint(x.Metrics) + systemHint(x.System)
 	}
 	if g := generationText(x.Rate); g != "—" {
 		menu.generated = g
@@ -120,6 +123,8 @@ func (v *view) panel() {
 						hint = "可在数据来源中检查日志状态"
 						if d.Regrouping() {
 							title, hint = "正在整理项目与会话", "完成后会自动显示统计"
+						} else if a != nil && a.Total.System.Total() > 0 {
+							title, hint = "暂无用户问答", "可在「模型」中查看系统后台用量"
 						}
 					}
 					word(title, 14, s.Semibold, ink)

@@ -166,7 +166,7 @@ func (f Filter) Rates(data []Sample, now time.Time) Rates {
 	r := Rates{Minute: now.Truncate(time.Minute), ByTool: map[Tool]Rate{}, ByModel: map[string]Rate{}, ByProject: map[Project]Rate{}}
 	start := TrendStart(now).UnixMilli()
 	for _, v := range data {
-		if v.At < start || v.At > now.UnixMilli() ||
+		if v.At < start || v.At > now.UnixMilli() || IsSystemReview(v.Tool, v.Model) ||
 			f.Tool != "" && f.Tool != v.Tool || f.Model != "" && f.Model != v.Model || f.Project != "" && f.Project != v.Project.ID {
 			continue
 		}
@@ -187,7 +187,7 @@ func NextRateChange(data []Sample, now time.Time) time.Time {
 	var next time.Time
 	from := TrendStart(now).UnixMilli()
 	for _, v := range data {
-		if v.At < from {
+		if v.At < from || IsSystemReview(v.Tool, v.Model) {
 			continue
 		}
 		at := now.Truncate(time.Minute).Add(time.Minute)

@@ -73,14 +73,15 @@ go run -tags mygo_nowebview ./cmd/tokendock
 | Source | What counts | Generation speed |
 | --- | --- | --- |
 | Codex desktop and CLI | Responses and validated counter deltas, including archived and compressed sessions | Uses message clocks, matched output intervals or eligible single-response turns |
-| Claude Code | Final available usage per response, deduplicated across session and subagent logs | Estimated from the initial thinking block through the final block. Request-only timing is labeled as response throughput including the wait. |
+| Claude Code, including the CLI | Final available usage per response, deduplicated across session and subagent logs | Estimated from the initial thinking block through the final block. Request-only timing is labeled as response throughput including the wait. |
 | Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Default locations enable matching native stream durations and first-token latency. |
 
 - **Projects across tools** group sessions by full working directory. Antigravity subtask usage rolls up to the verified parent session. [Local short codes](docs/images/workspace-overview.png) distinguish folders with the same name. Give them the same project alias to combine their totals.
 - **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals. Response throughput includes the initial wait and is tracked separately. Hover over the speed to see available first-token latency.
 - **Token totals** include input and output once. Cache reads and writes belong to input. Reasoning belongs to output. Cache reuse is the share of input tokens read from cache.
 - **Estimated USD cost** is calculated per response using the recorded model, input, cache reads, cache writes, output and applicable context tier. Unpriced responses keep their tokens. An asterisk flags a partial estimate. The [bundled rates](internal/usage/pricing.go) use short-lived cache write prices when applicable. Subscription charges and remaining quota cannot be inferred from this figure.
-- **Projects → sessions → answers** use recorded identifiers. A turn stays together across model changes and midnight. Linked Codex background work contributes to the total and appears separately as a subset. It adds no extra question or generation time.
+- **Projects → sessions → answers** use recorded identifiers. A turn stays together across model changes and midnight. Linked Codex subagents contribute to the total and appear separately as a subset. They add no extra question or generation time.
+- **System usage** for Codex automatic approvals (`codex-auto-review`) is excluded from user totals, rankings and cost estimates. Expand **系统后台** below the Models table to see the input, output, cache hit rate and combined total including approvals.
 
 ## Privacy
 

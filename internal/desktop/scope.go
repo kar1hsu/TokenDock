@@ -171,6 +171,13 @@ func backgroundHint(m usage.Metrics) string {
 	return "\n其中后台任务 " + number(m.BackgroundTokens) + " tokens，已计入总量。后台耗时不参与测速。"
 }
 
+func systemHint(c usage.SystemUsage) string {
+	if c.Total() == 0 {
+		return ""
+	}
+	return "\n系统后台另有 " + breakdown(c.Total(), c.Partial, number) + " tok（Codex 自动审批），未计入总量和预估费用。"
+}
+
 func genHint(m usage.Metrics) string {
 	hint := clockHint(m.Rate)
 	if m.Questions > 1 {
@@ -240,14 +247,13 @@ func exampleActivity(d *monitor.Snapshot) *usage.Activity {
 			clock.Duration = ms
 			clock.End = r.At
 		}
-		if r.Tool == usage.Codex && r.MessageTokens == 0 {
-			// Split out a review already included in the demo's recorded
-			// spend, keeping the trend and activity totals identical.
-			review := r
-			review.Counts = usage.Counts{Input: r.Input / 10, Output: r.Output / 10}
-			r.Input -= review.Input
-			r.Output -= review.Output
-			b.Add("review-"+r.Project.ID, usage.Boundary{Turn: "review-" + clock.Turn, RootSession: r.Project.ID, RootTurn: clock.Turn}, review)
+		if r.Tool == usage.Codex && r.MessageTokens == 0 && !usage.IsSystemReview(r.Tool, r.Model) {
+			// Ordinary subagent work is part of the user's recorded spend.
+			child := r
+			child.Counts = usage.Counts{Input: r.Input / 10, Output: r.Output / 10}
+			r.Input -= child.Input
+			r.Output -= child.Output
+			b.Add("child-"+r.Project.ID, usage.Boundary{Turn: "child-" + clock.Turn, RootSession: r.Project.ID, RootTurn: clock.Turn}, child)
 		}
 		b.Add(r.Project.ID, clock, r)
 	}

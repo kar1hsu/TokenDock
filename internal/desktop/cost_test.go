@@ -69,10 +69,13 @@ func TestCostsStayInSelectedScope(t *testing.T) {
 			t.Fatalf("scope %d: missing %s", scope, cost)
 		}
 	}
-	// The demo splits background review work out of the foreground record.
+	// The demo splits ordinary subagent work out of the foreground record.
 	// Check the amount, not the number of individual events.
 	if x, y := d.Activity.Total.Cost, (usage.Filter{Days: usage.Month}).Report(d.Rows, at).Cost; x.NanoUSD() != y.NanoUSD() || x.Unpriced != 0 || y.Unpriced != 0 {
 		t.Fatalf("example dashboard totals disagree: %+v, %+v", x, y)
+	}
+	if x, y := d.Activity.Total.System, (usage.Filter{Days: usage.Month}).Report(d.Rows, at).System; x.Total() == 0 || x != y {
+		t.Fatalf("example approval subtotals disagree: %+v, %+v", x, y)
 	}
 }
 

@@ -25,6 +25,7 @@ type Focus struct {
 // resolving message-vs-turn timing within each individual answer.
 type Metrics struct {
 	Rate
+	System                                SystemUsage // excluded from Counts
 	First, Last                           int64
 	DurationMS                            int64
 	BackgroundTokens                      int64 // included in Counts
@@ -66,11 +67,14 @@ type Selection struct {
 // A removed selection falls back to the newest available data.
 func (a *Activity) Resolve(f Focus) Selection {
 	selected := Selection{Scope: f.Scope}
-	if a == nil || len(a.Sessions) == 0 {
+	if a == nil {
 		return selected
 	}
 	if f.Scope == Global {
 		selected.Metrics = a.Total
+		return selected
+	}
+	if len(a.Sessions) == 0 {
 		return selected
 	}
 	s := &a.Sessions[0]
@@ -124,6 +128,8 @@ type answerKey struct {
 	session, turn string
 }
 
+func (k answerKey) sessionID() string { return string(k.tool) + "/" + k.session }
+
 type activityEntry struct {
 	Metrics
 	models                           []string
@@ -164,7 +170,8 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 		return
 	}
 	key := answerKey{sample.Tool, session, clock.Turn}
-	if clock.RootSession != "" {
+	review := IsSystemReview(sample.Tool, sample.Model)
+	if clock.RootSession != "" || review {
 		if sample.MessageTokens > 0 {
 			return
 		}
@@ -173,8 +180,16 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 		}
 		x := b.background[key]
 		if x == nil {
-			x = &backgroundEntry{owner: answerKey{sample.Tool, clock.RootSession, clock.RootTurn}}
+			owner := key
+			if clock.RootSession != "" {
+				owner = answerKey{sample.Tool, clock.RootSession, clock.RootTurn}
+			}
+			x = &backgroundEntry{owner: owner}
 			b.background[key] = x
+		}
+		if review {
+			x.System.add(sample.Counts, sample.Partial)
+			return
 		}
 		sample.GenerationMS = 0
 		x.Rate.add(sample)
@@ -236,6 +251,7 @@ func (m *Metrics) note(first, last int64, model string, project Project) {
 func (m *Metrics) combine(v Metrics) {
 	m.note(v.First, v.Last, v.Model, v.Project)
 	m.Totals = m.Totals.Plus(v.Totals)
+	m.System.add(v.System.Counts, v.System.Partial)
 	m.Partial = m.Partial || v.Partial
 	m.Responses += v.Responses
 	m.Timed += v.Timed
@@ -256,7 +272,7 @@ func (b *ActivityBuilder) Build() *Activity {
 	result := &Activity{ByTool: make(map[Tool]Metrics)}
 	sessions := make(map[string]*Session)
 	sessionFor := func(k answerKey) *Session {
-		id := string(k.tool) + "/" + k.session
+		id := k.sessionID()
 		s := sessions[id]
 		if s == nil {
 			s = &Session{ID: id, Tool: k.tool}
@@ -271,7 +287,7 @@ func (b *ActivityBuilder) Build() *Activity {
 	for child, entry := range b.background {
 		key := entry.owner
 		thread := answerKey{key.tool, key.session, child.session}
-		if !seen[thread] {
+		if entry.Responses > 0 && !seen[thread] {
 			seen[thread] = true
 			sessionFor(key).BackgroundThreads++
 		}
@@ -304,8 +320,9 @@ func (b *ActivityBuilder) Build() *Activity {
 			if part, ok := extras[k]; ok {
 				// Only spend is additive. A delayed review must not change
 				// the primary model, completion order or either clock.
-				m.Partial = m.Partial || part.Partial || m.Responses == 0
+				m.Partial = m.Partial || part.Partial || m.Responses == 0 && part.Responses > 0
 				m.Totals = m.Totals.Plus(part.Totals)
+				m.System = part.System
 				m.Responses += part.Responses
 				m.BackgroundTokens = part.BackgroundTokens
 			}
@@ -330,7 +347,13 @@ func (b *ActivityBuilder) Build() *Activity {
 		if key.turn != "" {
 			continue
 		}
-		s := sessionFor(key)
+		s := sessions[key.sessionID()]
+		if s == nil {
+			// An approval can be imported before its parent. Account for
+			// it globally without inventing a user session or a question.
+			result.Total.System.add(part.System.Counts, part.System.Partial)
+			continue
+		}
 		part.Unassigned = part.Responses
 		if s.Last > 0 {
 			part.First, part.Last, part.Model, part.Project = 0, 0, "", Project{}
@@ -353,6 +376,11 @@ func (b *ActivityBuilder) Build() *Activity {
 		part.combine(s.Metrics)
 		result.ByTool[s.Tool] = part
 		result.Sessions = append(result.Sessions, *s)
+	}
+	if codex, ok := result.ByTool[Codex]; ok {
+		// Include approvals without a known parent in the tool subtotal too.
+		codex.System = result.Total.System
+		result.ByTool[Codex] = codex
 	}
 	slices.SortFunc(result.Sessions, func(x, y Session) int {
 		if n := cmp.Compare(y.Last, x.Last); n != 0 {

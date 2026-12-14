@@ -288,6 +288,13 @@ func demo(now time.Time) *monitor.Snapshot {
 			}
 			d.Recent = append(d.Recent, usage.Sample{Record: event})
 			d.Rows = append(d.Rows, event.Bucket(at))
+			if tool == usage.Codex && j%3 == 0 {
+				approval := event
+				approval.Model = usage.AutoReviewModel
+				approval.Counts = usage.Counts{Input: input / 3, Read: input / 4, Output: 36}
+				d.Recent = append(d.Recent, usage.Sample{Record: approval})
+				d.Rows = append(d.Rows, approval.Bucket(at))
+			}
 		}
 	}
 	d.Activity = exampleActivity(d)
