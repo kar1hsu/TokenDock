@@ -88,19 +88,21 @@ func (p *Parser) Parse(line []byte) (*Event, error) {
 	p.Timing = nil
 	p.Message = nil
 	p.Boundary = nil
+	p.Step = nil
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil, nil
 	}
 	switch p.Tool {
 	case Codex:
-		if bytes.Contains(line, []byte("item_completed")) && bytes.Contains(line, []byte("content_token_count")) && p.messageTiming(line) {
+		if bytes.Contains(line, []byte("item_completed")) && p.messageTiming(line) {
 			return nil, nil
 		}
 		p.rejectToolActivity(line)
 		event, err := p.codex(line)
 		if err != nil {
 			p.Cursor.Window = nil
+			p.Cursor.Item = nil
 		}
 		p.observe(event)
 		return event, err
@@ -186,6 +188,9 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		if c.Window != nil && c.Window.Turn != c.Turn {
 			c.Window = nil
 		}
+		if c.Item != nil && c.Item.Turn != c.Turn {
+			c.Item = nil
+		}
 	}
 	if c.Turn == "" {
 		c.Turn = c.Session
@@ -203,6 +208,7 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 			c.Turn = c.Session
 		}
 		c.Window = nil
+		c.Item = nil
 		if start := timestamp(l.Timestamp); start > 0 && v.TurnID != "" {
 			boundary.Start = start
 			p.Boundary = &boundary
@@ -211,12 +217,16 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		return nil, nil
 	}
 	if l.Type == "event_msg" && (v.Type == "task_complete" || v.Type == "turn_complete") {
+		c.Item = nil
 		if v.TurnID != "" && v.Error == nil {
 			if end := timestamp(l.Timestamp); end > 0 {
 				boundary.End = end
 				p.Boundary = &boundary
 				if v.Duration != nil && *v.Duration > 0 && *v.Duration <= end {
 					p.Boundary.Duration = *v.Duration
+					if v.First != nil && *v.First > 0 && *v.First < *v.Duration && *v.First <= 3600000 {
+						p.Boundary.FirstMS = *v.First
+					}
 				}
 			}
 		}
@@ -241,6 +251,7 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 			}
 		}
 		e := p.event(at, Digest(p.Salt, "response", v.ResponseID), count)
+		p.finishItems(e, v.TurnID != "")
 		if v.Model != "" {
 			e.Model = modelName(v.Model)
 		}
@@ -287,6 +298,8 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 	key := Digest(p.Salt, "legacy", c.Session, strconv.FormatInt(at, 10), strconv.FormatInt(total.Input, 10), strconv.FormatInt(total.Output, 10))
 	e := p.event(at, key, delta)
 	e.Legacy = true
+	last, known := v.Info.Last.counts(Codex)
+	p.finishItems(e, known && last.Input == delta.Input && last.Output == delta.Output)
 	return e, nil
 }
 
@@ -303,13 +316,15 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 			return nil, nil
 		}
 	}
-	if bytes.Contains(line, []byte(`"user"`)) && p.claudePrompt(line) {
+	if (bytes.Contains(line, []byte(`"user"`)) || bytes.Contains(line, []byte(`"api-request"`)) ||
+		bytes.Contains(line, []byte(`"attachment"`)) || bytes.Contains(line, []byte(`"system"`))) && p.claudeStart(line) {
 		return nil, nil
 	}
 	if !bytes.Contains(line, []byte("assistant")) || !bytes.Contains(line, []byte("usage")) {
 		return nil, nil
 	}
 	var l struct {
+		claudeBlock
 		Type      string `json:"type"`
 		CWD       string `json:"cwd"`
 		Timestamp string `json:"timestamp"`
@@ -317,10 +332,11 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 		Session   string `json:"sessionId"`
 		Prompt    string `json:"promptId"`
 		Message   struct {
-			ID    string `json:"id"`
-			Model string `json:"model"`
-			Stop  string `json:"stop_reason"`
-			Usage tokens `json:"usage"`
+			ID      string     `json:"id"`
+			Model   string     `json:"model"`
+			Stop    string     `json:"stop_reason"`
+			Content firstBlock `json:"content"`
+			Usage   tokens     `json:"usage"`
 		} `json:"message"`
 	}
 	if json.Unmarshal(line, &l) != nil {
@@ -365,6 +381,9 @@ func (p *Parser) claude(line []byte) (*Event, error) {
 		if (m.Stop == "end_turn" || m.Stop == "stop_sequence" || m.Stop == "max_tokens") && p.Cursor.Turn != "" {
 			p.Boundary = &Boundary{Turn: e.Turn, End: at}
 		}
+	}
+	if m.ID != "" {
+		p.claudeTiming(e, l.claudeBlock, m.Content, m.Stop)
 	}
 	return e, nil
 }
@@ -419,6 +438,9 @@ func (p *Parser) gravity(line []byte) (*Event, error) {
 		return nil, ErrIncomplete
 	}
 	e := p.event(at, Digest(p.Salt, "step", p.Cursor.Session, strconv.FormatInt(*l.Step, 10)), count)
+	if l.Type == "PLANNER_RESPONSE" && l.Source == "MODEL" && count.Output > 1 {
+		p.Step = &PlannerStep{Index: *l.Step, Input: *l.Input}
+	}
 	p.setOrigin(l.CWD, false)
 	e.Project = p.project(l.CWD)
 	e.Model = modelName(l.Model)

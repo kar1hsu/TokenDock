@@ -97,10 +97,23 @@ func (c tableColumn) width() s.Attr {
 	return s.Of(s.Width(c.wide), s.When(func() bool { return size.Get().Width < 972 }, s.Width(c.narrow)))
 }
 
-func tableHeader(label string, live bool) {
+func speedColumn(hasRequests func() bool) ui.Element {
+	return ui.Text(func() string {
+		if hasRequests() {
+			return "速度 tok/s"
+		}
+		return "生成 tok/s"
+	}).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(muted)).Tooltip("优先显示生成速度。标为“响应”的数值含首字等待。")
+}
+
+func tableHeader(label string, live bool, hasRequests func() bool) {
 	ui.Row().Style(tableStyle, s.Height(32), s.Background(canvas)).Children(func() {
 		word(label, 12, s.Medium, muted).Style(equal)
-		for _, c := range columns(live) {
+		for i, c := range columns(live) {
+			if live && i == 0 {
+				speedColumn(hasRequests).Style(s.FontSize(12), s.TextAlign(s.End), c.width())
+				continue
+			}
 			word(c.title, 12, s.Medium, muted).Style(s.TextAlign(s.End), c.width())
 		}
 		ui.Box().Style(s.Width(13))
@@ -136,7 +149,7 @@ func tableCounts(c usage.Totals, total int64, col s.Color, speed *usage.Rate) {
 		cell(text, "输入与输出合计 "+text, s.Semibold, ink)
 	}
 	if speed != nil {
-		cell(estimate(generationText(*speed)), generationHint(*speed), s.Regular, bodyText)
+		cell(speedCell(*speed), generationHint(*speed), s.Regular, bodyText)
 		sum()
 	} else {
 		for _, n := range []int64{c.Input, c.Output} {
@@ -189,9 +202,12 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 		if page == projects {
 			label = "项目"
 		}
-		tableHeader(label, k.live)
+		tableHeader(label, k.live, func() bool {
+			state := data.Get()
+			return state != nil && state.rates != nil && state.rates.Current().RequestSamples() > 0
+		})
 		tab := v.tabs[page]
-		ui.ScrollView().Label(label+"列表").Style(s.Grow(1), s.MinHeight(0), s.PaddingBottom(15)).TrackScroll(tab.scroll).Children(func() {
+		ui.ScrollView().Label(label+"列表").ScrollbarStyle(scrollBar).Style(scrollArea, scrollInset, s.PaddingBottom(15)).TrackScroll(tab.scroll).Children(func() {
 			rows := func() []rankItem {
 				if state := data.Get(); state != nil {
 					return tab.rankingRows(page, state)

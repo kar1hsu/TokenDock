@@ -27,7 +27,7 @@ func (v *view) activityPage() {
 				ui.Row().Style(row, s.NoShrink(true), s.Height(90), s.When(compact, s.Height(78))).Children(func() {
 					ui.Dynamic(func() {
 						x := c.selection.Get()
-						title := focusTitle(x)
+						title := focusTitle(x, c.book.Get())
 						ui.Column().Style(equal, s.Gap(6)).Children(func() {
 							word(title, 21, s.Semibold, ink).Style(s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(title)
 							sub := selectionDetail(x, c.book.Get())
@@ -104,6 +104,9 @@ func selectionDetail(x usage.Selection, a *usage.Activity) string {
 	if x.Scope == usage.Latest && x.DurationMS > 0 {
 		parts = append(parts, durationText(x.DurationMS))
 	}
+	if first := firstTokenText(x.Rate); first != "" {
+		parts = append(parts, first)
+	}
 	return strings.Join(parts, "   ·   ")
 }
 
@@ -162,8 +165,10 @@ func amountParts(m usage.Metrics, format func(int64) string) [4]string {
 // when only a timing sample or only the usage ledger has arrived.
 func readings(m usage.Metrics, tray bool) {
 	type stat struct{ title, value, unit, hint, badge string }
-	gen := stat{"生成速度", generationText(m.Rate), "tok/s", genHint(m), "估算"}
-	if m.Timed == 0 {
+	gen := stat{speedTitle(m.Rate), generationText(m.Rate), "tok/s", genHint(m), "估算"}
+	if m.IncludesWait() {
+		gen.badge = "含等待"
+	} else if m.Timed == 0 {
 		gen.badge = "未计时"
 	}
 	exact := totalText(m, number)
@@ -276,10 +281,11 @@ func detailHeading(title string, desc func() string) {
 var nameCell = s.Of(equal, s.Grow(1.9))
 var detailRow = s.Of(row, s.PaddingX(11), s.Gap(7), s.Radius(8), s.Width(s.Fill), s.NoShrink(true))
 
-func detailsHeader(first string) {
+func detailsHeader(first string, hasRequests func() bool) {
 	ui.Row().Style(detailRow, s.Height(30), s.Background(canvas)).Children(func() {
 		word(first, 11, s.Medium, muted).Style(nameCell)
-		for _, txt := range []string{"生成 tok/s", "Token 总量", "输入", "输出", "预估费用"} {
+		speedColumn(hasRequests).Style(equal, s.TextAlign(s.End))
+		for _, txt := range []string{"Token 总量", "输入", "输出", "预估费用"} {
 			word(txt, 11, s.Medium, muted).Style(equal, s.TextAlign(s.End))
 		}
 	})
@@ -293,7 +299,7 @@ func metricCells(m usage.Metrics) {
 	if len(total) > 10 {
 		total = totalText(m, short)
 	}
-	for i, val := range []string{estimate(generationText(m.Rate)), total, vals[0], vals[2], costText(m.Cost)} {
+	for i, val := range []string{speedCell(m.Rate), total, vals[0], vals[2], costText(m.Cost)} {
 		col, w := bodyText, s.Regular
 		if i == 1 {
 			col, w = ink, s.Semibold
@@ -317,7 +323,7 @@ func (c *scopeView) answers(id string) {
 	answerControls(selected, mode)
 	ui.Show(func() bool { x := selected(); return x != nil && len(x.Answers) > 0 }, func() {
 		ui.Show(func() bool { return mode.Get() == showList }, func() {
-			detailsHeader("问答 / 模型")
+			detailsHeader("问答 / 模型", func() bool { x := selected(); return x != nil && x.RequestSamples() > 0 })
 			list := ui.List(func() []usage.Answer {
 				if x := selected(); x != nil {
 					return x.Answers
@@ -358,8 +364,9 @@ func (c *scopeView) answers(id string) {
 					})
 					metricCells(a.Metrics)
 				})
-			}).RowHeight(47).KeepOffset(func() bool { return c.focus.Get().Turn == "" && a.scroll.Y() == 0 }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-			list.Label("问答列表").TrackScroll(a.scroll)
+			}).RowHeight(47).RowStyle(scrollInset).KeepOffset(func() bool { return c.focus.Get().Turn == "" && a.scroll.Y() == 0 }).
+				Style(scrollArea, s.Basis(0))
+			list.Label("问答列表").ScrollbarStyle(scrollBar).TrackScroll(a.scroll)
 			// A chart selection should be visible when returning to the
 			// table. Ordinary tab changes restore the exact reading offset.
 			if a.revealTurn {
@@ -389,7 +396,7 @@ func (c *scopeView) toolList() {
 		}
 		return "所有已开启来源"
 	})
-	detailsHeader("工具")
+	detailsHeader("工具", func() bool { a := c.book.Get(); return a != nil && a.Total.RequestSamples() > 0 })
 	ui.Dynamic(func() {
 		a := c.book.Get()
 		if a == nil {

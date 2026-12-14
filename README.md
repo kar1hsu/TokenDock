@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2"><code>v0.3.2</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>本地只读</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1"><code>v0.4.1</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>本地只读</code>
 </p>
 
 <p align="center">
@@ -37,11 +37,11 @@ TokenDock 是一款常驻 **macOS 菜单栏和 Windows 托盘** 的 AI 编程用
 
 | 系统 | 安装包 | 便携版 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon 与 Intel | [通用版 DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-macos-universal.dmg) | — |
-| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64.zip) |
-| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64.zip) |
+| macOS 13+ · Apple Silicon 与 Intel | [通用版 DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64.zip) |
 
-[发布说明](https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2) · [SHA-256 校验值](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/SHA256SUMS.txt)
+[发布说明](https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1) · [SHA-256 校验值](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/SHA256SUMS.txt)
 
 macOS 版本采用临时签名，尚未公证。Windows 版本未签名。两者都可能触发系统安全提示。使用便携版时，请先完整解压 ZIP，再运行 `TokenDock.exe`。
 
@@ -78,19 +78,22 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## 支持范围与统计口径
 
+**从 0.3.x 升级**时，已开启的 Antigravity 默认来源会自动关联项目并读取原生计时。两项都可在[来源页](docs/images/native-enabled.png)单独关闭。自选目录仍只读所选文件夹内的日志。
+
 | 本地来源 | 用量依据 | 生成速度 |
 | --- | --- | --- |
-| <img src="internal/desktop/icons/codex.png" width="20" alt=""> **Codex** 桌面端与 CLI | 会话、归档及压缩日志中的响应记录或可核算的累计差值 | 有可靠回复计时或符合回退条件时估算 |
-| <img src="internal/desktop/icons/claude.png" width="20" alt=""> **Claude Code** | 会话与子代理日志，按响应去重并优先采用最终用量 | 当前支持的日志缺少可靠计时 |
-| <img src="internal/desktop/icons/antigravity.png" width="20" alt=""> **Google Antigravity** App、IDE 与 CLI | 本地 transcript 中已完成且用量明确的模型步骤 | 当前支持的日志缺少可靠计时 |
+| <img src="internal/desktop/icons/codex.png" width="20" alt=""> **Codex** 桌面端与 CLI | 会话、归档及压缩日志中的响应记录或可核算的累计差值 | 优先用消息计时，缺少内容计数时校验同次响应的输出片段 |
+| <img src="internal/desktop/icons/claude.png" width="20" alt=""> **Claude Code** | 会话与子代理日志，按响应去重并优先采用最终用量 | 由首个思考块和结束时间估算。只有请求总时长时标注「响应速度 · 含等待」 |
+| <img src="internal/desktop/icons/antigravity.png" width="20" alt=""> **Google Antigravity** App、IDE 与 CLI | 本地 transcript 中已完成且用量明确的模型步骤 | 使用默认目录时自动匹配本机流式时长，估算生成速度和首字等待 |
 
-- **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。
+- **跨工具项目**按完整工作目录分组。Antigravity 的主会话会和同目录的 Codex、Claude Code 会话一起显示，已确认的子任务用量归入父会话。同名目录有独立短码，设置相同的[项目别名](docs/guide.md#按项目会话和问答查看)即可合并统计。
+- **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。仅有请求总耗时的回复单独统计。首字等待可在问答详情和托盘提示中查看。
 - **Token 总量**等于输入加输出。缓存读写已含在输入中，推理已含在输出中。缓存命中率按读取量占输入量的比例计算。
 - **预估费用**按每条响应实际记录的模型、缓存读写和上下文档位分别计价，再汇总为美元。未定价的记录仍计入 Token，部分金额标注 `*`。[离线价表](docs/pricing.md)用于比较 API 等价成本，实际扣费与套餐余额请以服务商账单为准。
 
 ## 本地数据与隐私
 
-TokenDock 只读用户授权的日志。**无需登录、API Key、代理或 Hook**。应用不修改 AI 客户端，不上传数据，也不将对话正文写入索引。
+各来源初始关闭。选择 Antigravity 的默认目录后，程序只读日志和已匹配会话的工作区、父会话及计时元数据。可在[来源页](docs/images/native-enabled.png)分别关闭「关联项目」和「原生计时」。使用「选目录」仅授权所选日志文件夹。**无需登录、API Key、代理或 Hook**。应用不修改 AI 客户端，不上传数据，也不将对话正文写入索引。
 
 会话日志本身可能包含代码和对话。本地 SQLite 索引保存用量、计时、项目名、授权目录和加盐后的标识摘要，受系统文件权限保护，未单独加密。暂停会保留历史统计，清除会移除授权及对应索引，原始日志保持不变。启用前请确认服务条款与组织政策允许处理相关记录。[查看目录和权限边界](docs/guide.md#本机数据与权限)
 

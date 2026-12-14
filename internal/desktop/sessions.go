@@ -90,10 +90,11 @@ func groupSessions(a *usage.Activity) *sessionTree {
 }
 
 type navigationRow struct {
-	key   string
-	title string
-	count int
-	open  bool
+	key      string
+	title    string
+	count    int
+	open     bool
+	sameName bool
 	sessionRow
 }
 
@@ -105,7 +106,8 @@ func (tree *sessionTree) visible(active string, prefs map[string]bool) []navigat
 		if !set {
 			open = id == active
 		}
-		out = append(out, navigationRow{key: "project/" + id, title: g.title, count: len(g.rows), open: open})
+		out = append(out, navigationRow{key: "project/" + id, title: g.title, count: len(g.rows), open: open,
+			sameName: g.title != g.project.Name && id != "unknown"})
 		if open {
 			for _, item := range g.rows {
 				out = append(out, navigationRow{key: item.ID, title: g.title, sessionRow: item})
@@ -165,8 +167,9 @@ func (c *scopeView) sessionList() {
 			return
 		}
 		c.sessionButton(item)
-	}).RowHeight(48).Header(func(item navigationRow) bool { return item.Session == nil }).KeepOffset(func() bool { return b.sidebar.Y() == 0 }).Style(s.Grow(1), s.Basis(0), s.MinHeight(0))
-	list.Label("会话列表").TrackScroll(b.sidebar)
+	}).RowHeight(48).RowStyle(scrollInset).Header(func(item navigationRow) bool { return item.Session == nil }).
+		KeepOffset(func() bool { return b.sidebar.Y() == 0 }).Style(scrollArea, s.Basis(0))
+	list.Label("会话列表").ScrollbarStyle(scrollBar).TrackScroll(b.sidebar)
 	reveal := func(session *usage.Session) {
 		if session == nil {
 			return
@@ -199,8 +202,12 @@ func (item navigationRow) projectHeader(toggle func()) {
 	if item.open {
 		disclosure, label = expandedIcon, "收起项目 "
 	}
+	hint := fmt.Sprintf("%s · %d 个会话", item.title, item.count)
+	if item.sameName {
+		hint += "\n同名目录用短码区分。可在「项目 → 项目别名」设置相同别名合并统计。"
+	}
 	ui.Box().Style(s.Width(s.Fill), s.Height(48), s.Background(paper), s.Justify(s.Center)).Children(func() {
-		b := ui.ButtonBase().Label(label+item.title).Tooltip(fmt.Sprintf("%s · %d 个会话", item.title, item.count)).
+		b := ui.ButtonBase().Label(label+item.title).Tooltip(hint).
 			Style(row, s.Height(36), s.Width(s.Fill), s.PaddingX(5), s.Gap(7), s.Radius(8), s.TextColor(muted), s.Hover(s.Background(field))).OnClick(toggle)
 		b.Children(func() {
 			icon(disclosure, 12)

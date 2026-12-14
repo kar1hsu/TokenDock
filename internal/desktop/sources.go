@@ -106,7 +106,7 @@ func (v *view) sourcePage() {
 			}
 		})
 	})
-	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 2, 22, 0)).TrackScroll(v.sourceScroll).Children(func() {
+	ui.ScrollView().Label("来源列表").ScrollbarStyle(scrollBar).Style(scrollArea, scrollInset, s.PaddingBottom(22)).TrackScroll(v.sourceScroll).Children(func() {
 		ui.Box().Style(line)
 		for _, t := range usage.Tools {
 			ui.Dynamic(func() {
@@ -127,6 +127,7 @@ func (v *view) sourcePage() {
 		ui.Text("“开启”使用默认路径。“选目录”仅授权选中的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
 	})
 }
+
 func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal[usage.Tool]) {
 	ui.Row().Style(row, s.Padding(22, 2), s.Gap(18), s.NoShrink(true)).Children(func() {
 		toolIcon(tool, 40)
@@ -141,6 +142,10 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 				path = defaultPath(tool)
 			}
 			word(path, 12, s.Regular, muted).Tooltip(path)
+			if tool == usage.Gravity && !src.Authorized {
+				word("默认关联项目并开启原生计时，只读本机数据，可分别关闭。", 11, s.Regular, muted).
+					Tooltip("仅为已匹配的会话读取同级 conversation_summaries.db 中的工作区和父会话，以及 conversations 中的回复计时。选目录只读日志。")
+			}
 			if src.Authorized {
 				hint := fmt.Sprintf("%d 个日志文件", src.Files)
 				if src.Updated > 0 {
@@ -154,6 +159,13 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 					hint = "日志中尚未找到可核算的用量。"
 				}
 				word(hint, 11, s.Regular, muted).Tooltip(hint)
+				if tool == usage.Gravity {
+					if src.Folder != "" {
+						word("自选目录仅使用日志内的信息", 11, s.Regular, muted)
+					} else {
+						v.gravityOptions(src)
+					}
+				}
 				if notes, details := sourceNotes(src); notes != "" {
 					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Tooltip(details).Children(func() {
 						icon(infoIcon, 13)
@@ -177,6 +189,43 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 		} else {
 			action("继续", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool, Folder: src.Folder}) }).Label("继续 " + tool.Name())
 		}
+	})
+}
+
+// Keep the controls in place when a count changes or one option is off.
+// The worker owns the persisted state. Only a user edit submits a command.
+func (v *view) gravityOptions(src monitor.Source) {
+	option := func(label, hint, count string, active bool, enable, disable monitor.Action) {
+		on := ui.NewSignal(active)
+		ui.Switch(on, label).Label("Antigravity "+label).Tooltip(hint).
+			Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(bodyText)).
+			Disabled(!src.Enabled).OnChange(func() {
+			cmd := disable
+			if on.Peek() {
+				cmd = enable
+			}
+			if !v.submit(monitor.Command{Tool: usage.Gravity, Action: cmd}) {
+				on.Set(!on.Peek())
+			}
+		})
+		if active && src.Updated != 0 {
+			word(count, 11, s.Regular, muted).Tooltip(hint)
+		}
+	}
+	ui.Row().Style(row, s.Gap(20), s.PaddingTop(4)).Children(func() {
+		ui.Row().Style(row, s.Width(244), s.Gap(8)).Children(func() {
+			n := fmt.Sprintf("%d 个会话", src.LinkedSessions)
+			if src.LinkedTasks > 0 {
+				n += fmt.Sprintf(" · %d 个子任务", src.LinkedTasks)
+			}
+			option("关联项目", "只读匹配 conversation_summaries.db 中的工作区和父会话。同一目录归到一个项目，子任务用量计入父会话。关闭后保留用量和计时。",
+				n, src.ProjectLinks, monitor.EnableProjectLinks, monitor.DisableProjectLinks)
+		})
+		ui.Row().Style(row, s.Gap(8)).Children(func() {
+			n := fmt.Sprintf("%d / %d 条回复", src.TimedSteps, src.EligibleSteps)
+			option("原生计时", "只读匹配 conversations 中对应回复的首字等待和流式时长。缺少可靠计时的回复仅计入用量。关闭后保留用量和项目关联。",
+				n, src.NativeTiming, monitor.EnableNativeTiming, monitor.DisableNativeTiming)
+		})
 	})
 }
 

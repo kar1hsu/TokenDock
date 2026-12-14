@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,7 +43,8 @@ func TestNativeSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "synthetic", ".system_generated", "logs")
+	client := filepath.Join(home, ".gemini", "antigravity-cli")
+	dir := filepath.Join(client, "brain", "synthetic", ".system_generated", "logs")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +54,19 @@ func TestNativeSmoke(t *testing.T) {
 	}
 	one := fmt.Sprintf(`{"created_at":%q,"type":"USER_INPUT","step_index":0}`+"\n", time.Now().UTC().Format(time.RFC3339Nano)) + row(1)
 	if err := os.WriteFile(log, []byte(one), 0600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := sql.Open("sqlite", filepath.Join(client, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = catalog.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT);
+		INSERT INTO conversation_summaries VALUES('synthetic','["file:///workspace/Studio"]')`)
+	if err != nil {
+		catalog.Close()
+		t.Fatal(err)
+	}
+	if err := catalog.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err := index.Open(filepath.Join(home, "app-data"), home)
@@ -97,9 +112,13 @@ func TestNativeSmoke(t *testing.T) {
 		waitFor("reset for compact readouts", func() bool { return d.tray.Bounds().Width == idle })
 	}
 	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
-	waitFor("synthetic Antigravity total", func() bool {
-		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
-		return d.v.page.Peek() == trends && title == (menuSpeed{total: "108"})
+	waitFor("one enable includes project and timing, missing clock retains usage", func() bool {
+		snap := d.v.live.Peek()
+		grant := snap.Sources[usage.Gravity]
+		title, _ := scopedTrayText(snap, d.v.focus.Peek())
+		return d.v.page.Peek() == trends && title == (menuSpeed{total: "108"}) &&
+			grant.NativeTiming && grant.ProjectLinks && grant.LinkedSessions == 1 &&
+			len(snap.Activity.Sessions) == 1 && snap.Activity.Sessions[0].Home.Name == "Studio"
 	})
 	if runtime.GOOS == "darwin" {
 		waitFor("single speed takes less space", func() bool {
@@ -188,6 +207,20 @@ func TestNativeSmoke(t *testing.T) {
 	mygo.RunOnMain(func() { d.show(sources) })
 	waitFor("explicit source navigation remembers the report", func() bool {
 		return d.v.page.Peek() == sources && d.v.sourceBack == trends
+	})
+	d.worker.Submit(monitor.Command{Action: monitor.DisableProjectLinks, Tool: usage.Gravity})
+	waitFor("disabling project links preserves timing and usage", func() bool {
+		snap := d.v.live.Peek()
+		grant := snap.Sources[usage.Gravity]
+		return grant.NativeTiming && !grant.ProjectLinks && snap.Activity != nil && len(snap.Activity.Sessions) == 2 &&
+			snap.Activity.ByTool[usage.Gravity].Total() == 216 &&
+			snap.Activity.Sessions[1].Home.ID == "unknown"
+	})
+	d.worker.Submit(monitor.Command{Action: monitor.EnableProjectLinks, Tool: usage.Gravity})
+	waitFor("restoring project links regroups existing usage", func() bool {
+		snap := d.v.live.Peek()
+		return snap.Sources[usage.Gravity].LinkedSessions == 1 && snap.Activity != nil &&
+			len(snap.Activity.Sessions) == 2 && snap.Activity.Sessions[1].Home.Name == "Studio"
 	})
 	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })

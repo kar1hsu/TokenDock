@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2"><code>v0.3.2</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1"><code>v0.4.1</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
 </p>
 
 <p align="center">
@@ -37,11 +37,11 @@ TokenDock runs in the **macOS menu bar or Windows system tray**. Check the last 
 
 | Platform | Installer | Portable |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-macos-universal.dmg) | — |
-| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64.zip) |
-| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64.zip) |
+| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64.zip) |
 
-[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/SHA256SUMS.txt)
+[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/SHA256SUMS.txt)
 
 The app uses a Simplified Chinese interface. macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. Your operating system may display a warning. For the portable version, extract the full ZIP before running `TokenDock.exe`.
 
@@ -66,22 +66,25 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## Reading the numbers
 
+**Upgrading from 0.3.x** enables project matching and native timing for an existing Antigravity source at the default location. Both options have independent [switches](docs/images/native-enabled.png). Custom folders remain limited to their own logs.
+
 **趋势** (Trends) opens by default. Its speed chart shows the last 15 calendar minutes. Select today's total for cumulative usage. The 7-day and 30-day charts run through empty days, with tooltips that distinguish missing records from reported zeros.
 
 | Source | What counts | Generation speed |
 | --- | --- | --- |
-| Codex desktop and CLI | Responses and validated counter deltas, including archived and compressed sessions | Estimated from reply timing or a qualifying single-response turn |
-| Claude Code | Final available usage per response, deduplicated across session and subagent logs | Reliable timing unavailable in supported logs |
-| Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Reliable timing unavailable in supported logs |
+| Codex desktop and CLI | Responses and validated counter deltas, including archived and compressed sessions | Uses message clocks, matched output intervals or eligible single-response turns |
+| Claude Code | Final available usage per response, deduplicated across session and subagent logs | Estimated from the initial thinking block through the final block. Request-only timing is labeled as response throughput including the wait. |
+| Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Default locations enable matching native stream durations and first-token latency. |
 
-- **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals.
+- **Projects across tools** group sessions by full working directory. Antigravity subtask usage rolls up to the verified parent session. [Local short codes](docs/images/workspace-overview.png) distinguish folders with the same name. Give them the same project alias to combine their totals.
+- **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals. Response throughput includes the initial wait and is tracked separately. Hover over the speed to see available first-token latency.
 - **Token totals** include input and output once. Cache reads and writes belong to input. Reasoning belongs to output. Cache reuse is the share of input tokens read from cache.
 - **Estimated USD cost** is calculated per response using the recorded model, input, cache reads, cache writes, output and applicable context tier. Unpriced responses keep their tokens. An asterisk flags a partial estimate. The [bundled rates](internal/usage/pricing.go) use short-lived cache write prices when applicable. Subscription charges and remaining quota cannot be inferred from this figure.
 - **Projects → sessions → answers** use recorded identifiers. A turn stays together across model changes and midnight. Linked Codex background work contributes to the total and appears separately as a subset. It adds no extra question or generation time.
 
 ## Privacy
 
-TokenDock reads only the source directories you enable. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores conversation text in its index.
+All sources start disabled. Enabling Antigravity at its default location includes read-only access to the workspace, parent conversation and timing metadata of matched sessions. You can turn off [project matching and native timing](docs/images/native-enabled.png) independently. Choosing a custom folder limits access to logs inside that folder. TokenDock requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores conversation text in its index.
 
 The local SQLite index includes usage, timing, model and project names, approved directories and salted identifier digests. It relies on OS file permissions and has no additional encryption. Pausing retains history. Clearing a source removes its authorization and derived data while leaving original logs intact. Check your provider terms and organization policy before enabling a source.
 

@@ -40,7 +40,7 @@ func TestOverviewAndTrayUseSharedQuestion(t *testing.T) {
 		main.Frame()
 		tray.Frame()
 		sel := v.live.Peek().Activity.Resolve(v.focus.Peek())
-		if sel.Scope != scope || sel.Total() != value || !tray.HasText(number(value)) || !main.HasText(focusTitle(sel)) {
+		if sel.Scope != scope || sel.Total() != value || !tray.HasText(number(value)) || !main.HasText(focusTitle(sel, d.Activity)) {
 			t.Fatalf("scope=%d total=%d; tray %v", sel.Scope, sel.Total(), tray.Texts())
 		}
 	}
@@ -383,7 +383,7 @@ func TestGroupedSessionNavigationAndModels(t *testing.T) {
 	title := tree.groups[0].title
 	tap(t, tt, "展开项目 "+title)
 	tap(t, tt, "会话 "+title+" Codex 12/12 17:20")
-	if !tt.HasText("Studio · 2 次问答") || !tt.HasText("primary") || !tt.HasText("later") {
+	if !tt.HasText(title+" · 2 次问答") || !tt.HasText("primary") || !tt.HasText("later") {
 		t.Fatal(tt.Texts())
 	}
 	tap(t, tt, answerLabel(tree.groups[0].rows[0].Answers[0]))

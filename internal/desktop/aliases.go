@@ -28,9 +28,9 @@ func (v *view) aliasEditor(open *ui.Signal[bool]) {
 				action("完成", checkIcon, soft, func() { open.Set(false) })
 			})
 		})
-		ui.Text("相同别名的目录会合并统计。清空别名可恢复独立统计。").Style(caption)
+		ui.Text("短码与总览一致，用于区分同名目录。设置相同别名可合并统计，清空后恢复。").Style(caption)
 		ui.Box().Style(line)
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.PaddingRight(10)).Children(func() {
+		ui.ScrollView().Label("项目别名列表").ScrollbarStyle(scrollBar).Style(scrollArea, scrollInset).Children(func() {
 			ui.For(func() []index.Alias {
 				if d := v.current(); d != nil {
 					return d.Aliases
@@ -39,7 +39,7 @@ func (v *view) aliasEditor(open *ui.Signal[bool]) {
 			}, func(a index.Alias) string { return a.Project.ID }, func(a index.Alias) {
 				id := a.Project.ID
 				ui.Row().Style(row, s.Height(44), s.NoShrink(true)).Children(func() {
-					title := a.Project.Name + "  ·  " + id[:min(6, len(id))]
+					title := a.Project.Name + " " + localTag(id)
 					word(title, 13, s.Medium, ink).Style(equal).Tooltip(title)
 					ui.Show(func() bool { return editing.Get() == id }, func() {
 						save := func() {
@@ -61,7 +61,7 @@ func (v *view) aliasEditor(open *ui.Signal[bool]) {
 					}, func() {
 						word(a.Title, 13, s.Medium, accent).Style(s.MaxWidth(200)).Tooltip(a.Title)
 						ui.Show(func() bool { return editing.Get() == "" }, func() {
-							action("编辑", editIcon, quiet, func() { draft.Set(a.Title); editing.Set(id) }).Label("编辑 " + a.Project.Name)
+							action("编辑", editIcon, quiet, func() { draft.Set(a.Title); editing.Set(id) }).Label("编辑 " + title)
 						})
 					})
 				})

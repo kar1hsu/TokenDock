@@ -172,30 +172,38 @@ func backgroundHint(m usage.Metrics) string {
 }
 
 func genHint(m usage.Metrics) string {
-	hint := "缺少回复生成时长，无法计算生成速度。"
-	if m.Timed > 0 {
-		hint = fmt.Sprintf("按 %d 条可计时回复的生成时长加权估算。", m.Timed)
-	}
+	hint := clockHint(m.Rate)
 	if m.Questions > 1 {
 		hint += fmt.Sprintf("\n%d / %d 问有生成计时。", m.TimedQuestions, m.Questions)
 	}
 	return hint + backgroundHint(m)
 }
 
-func focusTitle(x usage.Selection) string {
+func focusTitle(x usage.Selection, book *usage.Activity) string {
 	if x.Scope == usage.Global {
 		return "全部会话"
 	}
 	if x.Session == nil {
 		return "等待回答"
 	}
+	title := sessionTitle(x.Session)
+	home := x.Session.Home
+	if book != nil && home.ID != "unknown" {
+		for i := range book.Sessions {
+			other := book.Sessions[i].Home
+			if other.Name == home.Name && other.ID != home.ID {
+				title += " " + localTag(home.ID)
+				break
+			}
+		}
+	}
 	if x.Scope == usage.Conversation {
-		return fmt.Sprintf("%s · %d 次问答", sessionTitle(x.Session), x.Session.Questions)
+		return fmt.Sprintf("%s · %d 次问答", title, x.Session.Questions)
 	}
 	if x.Answer == nil {
 		return "缺少问答标识"
 	}
-	return fmt.Sprintf("%s · 第 %d 问", sessionTitle(x.Session), x.Number)
+	return fmt.Sprintf("%s · 第 %d 问", title, x.Number)
 }
 
 // Example activity uses the same fictional token counts as the trend page.

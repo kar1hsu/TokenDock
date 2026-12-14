@@ -11,10 +11,13 @@ import (
 // A lone reading uses the second line for its unit.
 type menuSpeed struct {
 	generated, total string
+	includesWait     bool
 }
 
 func (m menuSpeed) rows() (top, bottom string, width int) {
 	switch {
+	case m.includesWait && m.generated != "" && m.total != "":
+		return "响应 " + m.generated + " tok/s", m.total + " tok", 52
 	case m.generated != "" && m.total != "":
 		return m.generated + " tok/s", m.total + " tok", 52
 	case m.generated != "":

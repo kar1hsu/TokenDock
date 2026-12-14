@@ -26,6 +26,7 @@ func TestMenuTemplates(t *testing.T) {
 	}
 	for i, menu := range []menuSpeed{
 		{generated: "86", total: "381K"}, {total: "381K"}, {},
+		{generated: "99.9", total: "10K", includesWait: true},
 		{generated: "86"}, {total: "91.1K"}, {total: "≥999K"}, {generated: "86", total: "91.1K"}, {generated: "999.9", total: "99.9M"}, {generated: "<0.1", total: "1"}, {generated: "99.9M"},
 	} {
 		img, err := png.Decode(bytes.NewReader(menu.template()))

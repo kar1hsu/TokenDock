@@ -126,9 +126,9 @@ type answerKey struct {
 
 type activityEntry struct {
 	Metrics
-	models                  []string
-	firstProject            projectHint
-	start, finish, duration int64
+	models                           []string
+	firstProject                     projectHint
+	start, finish, duration, firstMS int64
 }
 
 // Old files may have usage but no session header. Keep the first known
@@ -200,7 +200,7 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 		m.start = clock.Start
 	}
 	if clock.End > m.finish || clock.End == m.finish && clock.Duration > 0 {
-		m.finish, m.duration = clock.End, clock.Duration
+		m.finish, m.duration, m.firstMS = clock.End, clock.Duration, clock.FirstMS
 	}
 }
 
@@ -239,8 +239,11 @@ func (m *Metrics) combine(v Metrics) {
 	m.Partial = m.Partial || v.Partial
 	m.Responses += v.Responses
 	m.Timed += v.Timed
-	m.generated += v.generated
-	m.ms += v.ms
+	m.generation.merge(v.generation)
+	m.turn.merge(v.turn)
+	m.request.merge(v.request)
+	m.firstTotalMS += v.firstTotalMS
+	m.FirstSamples += v.FirstSamples
 	m.FromMessages = m.FromMessages || v.FromMessages
 	m.BackgroundTokens += v.BackgroundTokens
 	m.DurationMS += v.DurationMS
@@ -290,6 +293,9 @@ func (b *ActivityBuilder) Build() *Activity {
 			m.Unassigned = m.Responses
 		} else {
 			m.Questions = 1
+			if entry.firstMS > 0 {
+				m.addFirst(entry.firstMS)
+			}
 			// One answer can include several replies and usage events.
 			// Count it once, before attributing any background spend.
 			if m.Timed > 0 {

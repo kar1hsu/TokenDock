@@ -13,6 +13,84 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
+func TestDefaultMetadataOptionsRemainIndependent(t *testing.T) {
+	ctx := t.Context()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "data")
+	db, err := index.Open(dir, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest *Snapshot
+	newWorker := func(db *index.Store) *Worker {
+		return New(db, nil, func(s *Snapshot) { latest = s })
+	}
+	w := newWorker(db)
+	run := func(action Action, enabled, native bool) {
+		t.Helper()
+		if err := w.configure(ctx, Command{Tool: usage.Gravity, Action: action}); err != nil {
+			t.Fatal(err)
+		}
+		source := latest.Sources[usage.Gravity]
+		if source.Enabled != enabled || source.NativeTiming != native {
+			t.Fatal(action, source.Status)
+		}
+	}
+	run(Enable, true, true)
+	if !latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("default source missing workspace links")
+	}
+	run(DisableProjectLinks, true, true)
+	run(DisableNativeTiming, true, false)
+	if err := w.configure(ctx, Command{Tool: usage.Claude, Action: EnableNativeTiming}); err != index.ErrFolder {
+		t.Fatal("unrelated tool granted native access", err)
+	}
+	initial := latest
+	run(EnableNativeTiming, true, true)
+	if latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("timing grant expanded scope")
+	}
+	if err := w.configure(ctx, Command{Tool: usage.Codex, Action: EnableProjectLinks}); err != index.ErrFolder {
+		t.Fatal("unrelated tool enabled workspace access")
+	}
+	run(EnableProjectLinks, true, true)
+	run(Pause, false, true)
+	if initial.Sources[usage.Gravity].NativeTiming || len(db.Roots(latest.Sources[usage.Gravity].Status)) != 0 {
+		t.Fatal("mutated prior snapshot or exposed paused source")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = index.Open(dir, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w = newWorker(db)
+	run(Refresh, false, true)
+	if !latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("lost explicit workspace grant")
+	}
+	run(DisableNativeTiming, false, false)
+	if !latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("unrelated grant revoked")
+	}
+	run(DisableProjectLinks, false, false)
+	run(Enable, true, false)
+	if latest.Sources[usage.Gravity].ProjectLinks {
+		t.Fatal("revocation lost")
+	}
+	run(EnableProjectLinks, true, false)
+	run(EnableNativeTiming, true, true)
+	run(Clear, false, false)
+	if latest.HasSources() {
+		t.Fatal("grant survived clear")
+	}
+}
+
 // Exercise the same serialized worker the windows use, with an isolated home
 // and a controllable directory notification in place of an OS event.
 func TestWorkerLifecycle(t *testing.T) {

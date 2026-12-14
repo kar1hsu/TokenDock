@@ -95,10 +95,11 @@ func (detail *rowDetail) plot(r *statsReport) {
 	d, f := r.snapshot, r.filter
 	if r.rates != nil {
 		selected := r.selected(detail.pref.Get())
+		sample, _ := latestGeneration(r.rates)
 		ui.Row().Style(row, s.Height(26), s.NoShrink(true)).Children(func() {
 			for _, kind := range []liveChart{generation, cumulative} {
 				if r.available(kind) {
-					detailButton(kind.label(), kind == selected, func() { detail.pref.Set(kind) })
+					detailButton(kind.label(sample), kind == selected, func() { detail.pref.Set(kind) })
 				}
 			}
 			ui.Spacer()

@@ -50,6 +50,20 @@ var (
 	quiet      = s.Of(actionBase, s.TextColor(muted), s.PaddingX(8), s.Hover(s.Background(ink.Alpha(.055)), s.TextColor(ink)), s.Pressed(s.Background(ink.Alpha(.10))))
 )
 
+// MyGo paints scrollbars over the viewport. Use the surrounding gap for
+// the entire track and keep the content aligned with its fixed header.
+// Virtual lists lay out full-width rows, so inset each row separately.
+const scrollGutter = 14
+
+var (
+	scrollArea  = s.Of(s.Grow(1), s.MinHeight(0), s.MarginRight(-scrollGutter))
+	scrollInset = s.PaddingRight(scrollGutter)
+	scrollBar   = ui.ScrollbarStyle{
+		TrackWidth: 12, ThumbWidth: 4, MinLength: 28,
+		Thumb: ink.Alpha(.24), Hover: ink.Alpha(.38), Active: ink.Alpha(.52),
+	}
+)
+
 func glyph(paths string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="` + paths + `"/></svg>`))
 }

@@ -19,9 +19,9 @@ const (
 	cumulative
 )
 
-func (kind liveChart) label() string {
+func (kind liveChart) label(sample usage.Rate) string {
 	if kind == generation {
-		return "生成速度"
+		return speedTitle(sample)
 	}
 	return "今日总量"
 }
@@ -29,7 +29,7 @@ func (kind liveChart) label() string {
 // Idle minutes sit on the baseline of the live chart only. They never
 // become timing samples or dilute answer and session speeds.
 func idleMinute(r usage.Rate, monitored bool) bool {
-	return r.Timed == 0 && r.Total() == 0 && !r.Partial && (monitored || r.Responses > 0)
+	return !r.HasSpeed() && r.Total() == 0 && !r.Partial && (monitored || r.Responses > 0)
 }
 
 func generationPoint(r usage.Rate, monitored bool) (float64, bool) {
@@ -40,7 +40,7 @@ func generationPoint(r usage.Rate, monitored bool) (float64, bool) {
 }
 
 func generationText(r usage.Rate) string {
-	v, ok := r.Generation()
+	v, ok := r.Speed()
 	if !ok {
 		return "—"
 	}
@@ -53,6 +53,54 @@ func generationText(r usage.Rate) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0")
 }
 
+func speedTitle(r usage.Rate) string {
+	if r.IncludesWait() {
+		return "响应速度"
+	}
+	return "生成速度"
+}
+
+func speedCell(r usage.Rate) string {
+	value := generationText(r)
+	if r.IncludesWait() {
+		return "响应 " + value
+	}
+	return estimate(value)
+}
+
+func firstTokenText(r usage.Rate) string {
+	ms, ok := r.FirstTokenMS()
+	if !ok {
+		return ""
+	}
+	label := "首字等待 "
+	if r.FirstSamples > 1 {
+		label = "平均" + label
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%s%.0f ms", label, ms)
+	}
+	return fmt.Sprintf("%s%.2f 秒", label, ms/1000)
+}
+
+func clockHint(r usage.Rate) string {
+	var hint string
+	if r.Timed > 0 {
+		hint = fmt.Sprintf("按 %d 条回复的生成时长加权估算，不计首字等待。", r.Timed)
+		if n := r.RequestSamples(); n > 0 {
+			hint += fmt.Sprintf("\n另有 %d 条仅能估算含等待的响应速度，未混入生成速度。", n)
+		}
+	} else if r.IncludesWait() {
+		hint = fmt.Sprintf("响应速度按 %d 条回复的输出量与请求总耗时估算，含首字等待。", r.RequestSamples())
+	} else {
+		hint = "缺少回复生成时长，无法计算生成速度。"
+	}
+	if first := firstTokenText(r); first != "" {
+		hint += fmt.Sprintf("\n%s（%d 个样本）", first, r.FirstSamples)
+	}
+	return hint
+}
+
 // Preserve an upper-bound reading without combining two qualifiers.
 func estimate(value string) string {
 	if value == "—" || strings.HasPrefix(value, "<") {
@@ -62,13 +110,10 @@ func estimate(value string) string {
 }
 
 func generationHint(r usage.Rate) string {
-	if r.Timed == 0 {
+	if !r.HasSpeed() {
 		return "本分钟没有可计时的回复。缺少生成时长的记录只计入用量。"
 	}
-	if r.FromMessages {
-		return fmt.Sprintf("本分钟完成了 %d 条可计时的回复。按回复内容 Token 数和各自耗时估算，不计工具执行时间。", r.Timed)
-	}
-	return fmt.Sprintf("本分钟有 %d / %d 条响应可估算。按生成时长加权，含推理输出。", r.Timed, r.Responses)
+	return clockHint(r)
 }
 
 func tracking(d *monitor.Snapshot, filter usage.Tool) bool {
@@ -85,7 +130,7 @@ func tracking(d *monitor.Snapshot, filter usage.Tool) bool {
 
 func hasGeneration(r *usage.Rates) bool {
 	for _, p := range r.Points {
-		if p.Timed > 0 {
+		if p.HasSpeed() {
 			return true
 		}
 	}
@@ -94,10 +139,17 @@ func hasGeneration(r *usage.Rates) bool {
 
 // The trend can show the last measured minute, with its actual time.
 func latestGeneration(r *usage.Rates) (usage.Rate, int) {
+	fallback := -1
 	for i := len(r.Points) - 1; i >= 0; i-- {
 		if r.Points[i].Timed > 0 {
 			return r.Points[i], len(r.Points) - 1 - i
 		}
+		if fallback < 0 && r.Points[i].IncludesWait() {
+			fallback = i
+		}
+	}
+	if fallback >= 0 {
+		return r.Points[fallback], len(r.Points) - 1 - fallback
 	}
 	return r.Current(), 0
 }
@@ -153,14 +205,16 @@ func speedHeader(state *statsReport, tab *reportTab) {
 				if ago > 0 {
 					status = "上次 " + minuteName(r.Minute, usage.RatePoints-1-ago)
 					value = estimate(value)
-					hint = "本分钟无计时样本。显示 " + minuteName(r.Minute, usage.RatePoints-1-ago) + " 的估算值。"
+					hint = "显示 " + minuteName(r.Minute, usage.RatePoints-1-ago) + " 的估算值。\n" + hint
+				} else if sample.IncludesWait() {
+					status = "含等待"
 				} else if sample.Timed > 0 {
 					status = "估算"
 				} else if state.available(cumulative) {
 					status = "未计时"
 				}
 				if available {
-					hint += " 点击查看近 15 分钟生成速度。"
+					hint += " 点击查看近 15 分钟" + speedTitle(sample) + "。"
 				}
 			} else if available {
 				c := state.totals
@@ -177,7 +231,7 @@ func speedHeader(state *statsReport, tab *reportTab) {
 				color = axis
 			}
 			b := ui.ButtonBase().Style(s.Align(s.Center), s.Justify(s.Start), s.Radius(8), s.Gap(4)).
-				Label("查看" + kind.label()).Tooltip(hint).Disabled(!available)
+				Label("查看" + kind.label(sample)).Tooltip(hint).Disabled(!available)
 			b.Style(s.MinWidth(0), s.Disabled(s.Opacity(1)))
 			if kind == generation {
 				// Keep the second reading stable as values and badges change.
@@ -193,7 +247,7 @@ func speedHeader(state *statsReport, tab *reportTab) {
 				ui.Column().Style(s.Gap(4), s.MinWidth(0)).Children(func() {
 					ui.Row().Style(row, s.Gap(6)).Children(func() {
 						dot(indicator, 6)
-						word(kind.label(), labelSize, s.Medium, bodyText)
+						word(kind.label(sample), labelSize, s.Medium, bodyText)
 						if status != "" {
 							word(status, 11, s.Medium, muted).Style(s.Background(field), s.Radius(4), s.Padding(1, 5))
 						}
@@ -214,6 +268,9 @@ func minuteName(now time.Time, i int) string {
 }
 
 func timingStatus(r usage.Rate, monitored bool) string {
+	if r.IncludesWait() {
+		return fmt.Sprintf("%d 条含等待", r.RequestSamples())
+	}
 	if r.Timed > 0 {
 		return fmt.Sprintf("%d 条计时回复", r.Timed)
 	}
@@ -243,8 +300,8 @@ func rateTip(p *ui.Painter, b ui.Rect, pt ui.Point, i int, rates *usage.Rates, m
 	}
 	drawLabel(p, when, box.X+13, box.Y+17, 0, 12, s.Semibold, ink)
 	drawLabel(p, timingStatus(r, monitored), box.X+w-13, box.Y+17, 1, 11, s.Regular, muted)
-	label, value := "生成速度", generationText(r)
-	if r.Timed > 0 {
+	label, value := speedTitle(r), generationText(r)
+	if r.HasSpeed() {
 		label += " · 估算"
 	}
 	if idleMinute(r, monitored) {
@@ -274,6 +331,15 @@ func liveTrend(state *statsReport, pref liveChart, m measure, back func()) {
 	monitored := tracking(state.snapshot, state.filter.Tool)
 	chosen := state.selected(pref)
 	speed := chosen == generation && (m == totalView || !state.available(cumulative))
+	// Never connect a response-throughput sample to a decode-speed sample.
+	// Only use the fallback series when the whole visible window lacks clocks.
+	sample, _ := latestGeneration(r)
+	point := func(p usage.Rate) (float64, bool) {
+		if sample.IncludesWait() && p.IncludesWait() {
+			return p.Speed()
+		}
+		return generationPoint(p, monitored)
+	}
 	ui.Row().Style(row, s.Height(23), s.MarginBottom(4), s.NoShrink(true)).Children(func() {
 		if !speed {
 			title := "今日累计用量"
@@ -298,12 +364,16 @@ func liveTrend(state *statsReport, pref liveChart, m measure, back func()) {
 		}
 		detail := "近 15 分钟 · 每点 1 分钟"
 		for _, pt := range r.Points {
-			if _, known := generationPoint(pt, monitored); !known {
+			if _, known := point(pt); !known {
 				detail = "空心点未计时 · 连线仅示意"
 				break
 			}
 		}
-		word("生成速度 · tok/s", 13, s.Medium, bodyText)
+		title := speedTitle(sample)
+		if sample.IncludesWait() {
+			title += "（含首字等待）"
+		}
+		word(title+" · tok/s", 13, s.Medium, bodyText)
 		ui.Spacer()
 		word(detail, 12, s.Regular, muted)
 	})
@@ -313,9 +383,9 @@ func liveTrend(state *statsReport, pref liveChart, m measure, back func()) {
 	}
 	values, known := make([]float64, usage.RatePoints), make([]bool, usage.RatePoints)
 	for i, p := range r.Points {
-		values[i], known[i] = generationPoint(p, monitored)
+		values[i], known[i] = point(p)
 	}
-	plot("生成速度趋势", values, known, minuteLabels(r.Minute), flame, generationLine, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	plot(speedTitle(sample)+"趋势", values, known, minuteLabels(r.Minute), flame, generationLine, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		rateTip(p, b, pt, i, r, monitored)
 	})
 }

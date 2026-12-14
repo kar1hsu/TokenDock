@@ -258,7 +258,7 @@ func TestSourceControlsAndProjectAlias(t *testing.T) {
 	}
 	click("项目统计")
 	click("项目别名")
-	click("编辑 Orbit API")
+	click("编辑 Orbit API " + localTag(d.Aliases[0].Project.ID))
 	click("编辑别名")
 	tt.Type("同一")
 	next := *d

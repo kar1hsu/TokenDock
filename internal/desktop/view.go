@@ -12,7 +12,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.3.2"
+const Version = "0.4.1"
 const (
 	overview = iota
 	trends
@@ -242,7 +242,12 @@ func demo(now time.Time) *monitor.Snapshot {
 	model := []string{"gpt-5.3-codex", "claude-sonnet-4-6", "gemini-3-pro"}
 	factors := []int64{57, 89, 39, 63, 92, 72, 45, 88, 31, 58, 68, 49, 83}
 	for i, t := range usage.Tools {
-		d.Sources[t] = monitor.Source{Status: index.Status{Tool: t, Authorized: true, Enabled: true, Files: 12 + i*7, Updated: now.Unix(), LastEvent: now.UnixMilli()}}
+		status := index.Status{Tool: t, Authorized: true, Enabled: true, Files: 12 + i*7, Updated: now.Unix(), LastEvent: now.UnixMilli()}
+		if t == usage.Gravity {
+			status.ProjectLinks, status.LinkedSessions, status.LinkedTasks = true, 6, 5
+			status.NativeTiming, status.TimedSteps, status.EligibleSteps = true, 117, 120
+		}
+		d.Sources[t] = monitor.Source{Status: status}
 		for day := 0; day < 30; day++ {
 			for hour := 0; hour < 24; hour++ {
 				if day == 0 && hour > now.Hour() {
