@@ -59,6 +59,6 @@ go test -count=1 -tags mygo_nowebview -run '^TestNativeSmoke$' ./internal/deskto
 Remove-Item Env:TOKENDOCK_NATIVE_SMOKE
 ```
 
-- **已验证** · macOS Apple Silicon 的原生窗口、菜单栏浮窗、关闭到后台、收到本地日志变化后更新、重新打开、撤销授权和退出。已交叉构建 Windows x64、ARM64 与 macOS Intel 版本。
-- **待验证** · Windows 实机安装、托盘和卸载，Intel Mac 运行，多显示器与高缩放，更多经授权的客户端版本样本。当前开发版不适合直接作为正式签名发行版发布。
+- **已验证** · macOS Apple Silicon 的原生窗口、菜单栏浮窗、关闭到后台、收到本地日志变化后更新、重新打开、撤销授权和退出。Intel 版测试在 Rosetta 下通过。Windows x64、ARM64 已完成交叉构建。
+- **待验证** · Windows 实机安装、托盘和卸载，Intel Mac 实机运行，多显示器与高缩放，更多经授权的客户端版本样本。macOS 发布包采用临时签名，未公证。Windows 发布包未签名。
 - **读取边界** · 不支持网络共享和符号链接。开启默认 Antigravity 来源时，同时启用项目关联和原生计时。两个开关独立保留。只读 SQLite 文件系统只暴露匹配会话的计时库或工作区索引及其稳定的 WAL。自选目录仅访问文件夹中的日志。单行超过 12 MiB 时跳过。仅当 Codex 行首能确认属于压缩或消息事件时归入说明，其余超长行仍报警。应用启动、系统唤醒、文件变化及每分钟会触发目录核对。缺失整个目录时保留上次成功结果，正常目录内已移除的记录会在成功核对后移出索引。

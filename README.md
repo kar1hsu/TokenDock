@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2"><code>v0.3.2</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>本地只读</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1"><code>v0.4.1</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>本地只读</code>
 </p>
 
 <p align="center">
@@ -37,11 +37,11 @@ TokenDock 是一款常驻 **macOS 菜单栏和 Windows 托盘** 的 AI 编程用
 
 | 系统 | 安装包 | 便携版 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon 与 Intel | [通用版 DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-macos-universal.dmg) | — |
-| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64.zip) |
-| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64.zip) |
+| macOS 13+ · Apple Silicon 与 Intel | [通用版 DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64.zip) |
 
-[发布说明](https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2) · [SHA-256 校验值](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/SHA256SUMS.txt)
+[发布说明](https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1) · [SHA-256 校验值](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/SHA256SUMS.txt)
 
 macOS 版本采用临时签名，尚未公证。Windows 版本未签名。两者都可能触发系统安全提示。使用便携版时，请先完整解压 ZIP，再运行 `TokenDock.exe`。
 
@@ -78,7 +78,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## 支持范围与统计口径
 
-以下功能适用于本地开发版 **0.4.1**。上方发布包仍为 0.3.2。
+**从 0.3.x 升级**时，已开启的 Antigravity 默认来源会自动关联项目并读取原生计时。两项都可在[来源页](docs/images/native-enabled.png)单独关闭。自选目录仍只读所选文件夹内的日志。
 
 | 本地来源 | 用量依据 | 生成速度 |
 | --- | --- | --- |

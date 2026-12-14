@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2"><code>v0.3.2</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1"><code>v0.4.1</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
 </p>
 
 <p align="center">
@@ -37,11 +37,11 @@ TokenDock runs in the **macOS menu bar or Windows system tray**. Check the last 
 
 | Platform | Installer | Portable |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-macos-universal.dmg) | — |
-| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-x64.zip) |
-| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/tokendock-0.3.2-windows-arm64.zip) |
+| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64.zip) |
 
-[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.3.2) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.3.2/SHA256SUMS.txt)
+[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/SHA256SUMS.txt)
 
 The app uses a Simplified Chinese interface. macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. Your operating system may display a warning. For the portable version, extract the full ZIP before running `TokenDock.exe`.
 
@@ -66,7 +66,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## Reading the numbers
 
-The features below apply to the **0.4.1 development build**. The downloads above are for 0.3.2.
+**Upgrading from 0.3.x** enables project matching and native timing for an existing Antigravity source at the default location. Both options have independent [switches](docs/images/native-enabled.png). Custom folders remain limited to their own logs.
 
 **趋势** (Trends) opens by default. Its speed chart shows the last 15 calendar minutes. Select today's total for cumulative usage. The 7-day and 30-day charts run through empty days, with tooltips that distinguish missing records from reported zeros.
 
