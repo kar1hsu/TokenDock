@@ -16,13 +16,20 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// All sources now capture session origins. Codex also separates
-// non-usage envelopes and counter baselines from malformed usage.
-func parserVersion(tool usage.Tool) int {
+// Only a change in accounting or grouping needs to hold back the first
+// snapshot. Timing-only upgrades keep the previous reports visible.
+func groupingVersion(tool usage.Tool) int {
 	if tool == usage.Codex {
 		return 5
 	}
 	return 4
+}
+
+func parserVersion(tool usage.Tool, native bool) int {
+	if tool == usage.Gravity && !native {
+		return groupingVersion(tool)
+	}
+	return groupingVersion(tool) + 1
 }
 
 const maxLine = 12 << 20
@@ -37,10 +44,12 @@ type fileState struct {
 	signature              string
 	cursor                 string
 	issues, version        int
+	native                 dbStamp
 }
 
 func (s *Store) states(ctx context.Context, t usage.Tool) (map[string]fileState, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT file_id,size,modified,consumed,signature,cursor,issues,version FROM files WHERE tool=?", t)
+	rows, err := s.db.QueryContext(ctx, `SELECT file_id,f.size,f.modified,consumed,signature,cursor,issues,version,
+	    COALESCE(g.size,0),COALESCE(g.modified,0) FROM files f LEFT JOIN gravity_sync g USING(tool,file_id) WHERE f.tool=?`, t)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +58,7 @@ func (s *Store) states(ctx context.Context, t usage.Tool) (map[string]fileState,
 	for rows.Next() {
 		var id string
 		var f fileState
-		if err := rows.Scan(&id, &f.size, &f.modified, &f.offset, &f.signature, &f.cursor, &f.issues, &f.version); err != nil {
+		if err := rows.Scan(&id, &f.size, &f.modified, &f.offset, &f.signature, &f.cursor, &f.issues, &f.version, &f.native.size, &f.native.modified); err != nil {
 			return nil, err
 		}
 		old[id] = f
@@ -105,15 +114,28 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 		}
 		prev, exists := old[item.id]
 		delete(old, item.id)
-		if !exists || prev.version != parserVersion(t) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
-			if err := s.readFile(ctx, item, prev); err != nil {
+		changed, failed := false, false
+		if !exists || prev.version != parserVersion(t, st.NativeTiming) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
+			if err := s.readFile(ctx, item, prev, st.NativeTiming); err != nil {
 				if ctx.Err() != nil {
 					return p, ctx.Err()
 				}
 				p.Skipped++
+				failed = true
 			} else {
-				p.Changed++
+				changed = true
+				prev.native = dbStamp{}
 			}
+		}
+		if st.NativeTiming && !failed {
+			updated, err := s.syncNative(ctx, item, prev.native)
+			if err != nil {
+				return p, err
+			}
+			changed = changed || updated
+		}
+		if changed {
+			p.Changed++
 		}
 		p.Done++
 		if notify != nil {
@@ -191,7 +213,7 @@ func (s *Store) upgradeMain(ctx context.Context, f *os.File, id string, prev fil
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE files SET version=? WHERE tool='codex' AND file_id=? AND version=?
         AND NOT EXISTS(SELECT 1 FROM turn_info WHERE tool='codex' AND file_id=? AND session_id<>?)`,
-		parserVersion(usage.Codex), id, prev.version, id, old.Session)
+		groupingVersion(usage.Codex), id, prev.version, id, old.Session)
 	if err != nil {
 		return false, err
 	}
@@ -204,7 +226,9 @@ func (s *Store) upgradeMain(ctx context.Context, f *os.File, id string, prev fil
 	return true, tx.Commit()
 }
 
-func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) error {
+const putTiming = `INSERT OR REPLACE INTO generation_times(tool,file_id,event_id,elapsed_ms,clock,first_ms) VALUES(?,?,?,?,?,?)`
+
+func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, nativeTiming bool) error {
 	root, err := os.OpenRoot(item.root.Path)
 	if err != nil {
 		return err
@@ -228,12 +252,17 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		return err
 	}
 	plain := !strings.HasSuffix(item.rel, ".zst")
-	version := parserVersion(item.root.Tool)
-	if item.root.Tool == usage.Codex && plain && (prev.version == 3 || prev.version == 4) && prev.size == size && prev.modified == item.info.ModTime().UnixNano() && prev.signature == sig {
-		if done, err := s.upgradeMain(ctx, f, item.id, prev); err != nil || done {
+	tool := item.root.Tool
+	version := parserVersion(tool, nativeTiming)
+	unchanged := prev.size == size && prev.modified == item.info.ModTime().UnixNano() && prev.signature == sig
+	if tool == usage.Codex && plain && (prev.version == 3 || prev.version == 4) && unchanged {
+		if done, err := s.upgradeMain(ctx, f, item.id, prev); err != nil {
 			return err
+		} else if done {
+			prev.version = groupingVersion(tool)
 		}
 	}
+	clocksOnly := unchanged && prev.version == groupingVersion(tool) && prev.version < version
 	resume := plain && prev.version == version && size > prev.size && prev.offset <= prev.size && prev.offset >= 0
 	parser := usage.Parser{Tool: item.root.Tool, Salt: s.salt, Cursor: usage.Cursor{Session: item.session}}
 	if resume {
@@ -259,8 +288,14 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		return err
 	}
 	defer tx.Rollback()
-	tool := item.root.Tool
-	if !resume {
+	if nativeTiming && resume {
+		// Even if the database was flushed first or this scan is cancelled,
+		// the newly appended step must be reconsidered on the next pass.
+		if _, err = tx.ExecContext(ctx, `DELETE FROM gravity_sync WHERE tool=? AND file_id=?`, tool, item.id); err != nil {
+			return err
+		}
+	}
+	if !resume && !clocksOnly {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM files WHERE tool=? AND file_id=?", tool, item.id); err != nil {
 			return err
 		}
@@ -283,6 +318,8 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 	n, err := readLines(ctx, stream, !plain, func(line []byte, oversized bool) error {
 		if oversized {
 			parser.Cursor.Window = nil
+			parser.Cursor.Item = nil
+			parser.Cursor.Claude = nil
 			if knownNonUsage(tool, line) {
 				notes.NonUsage++
 			} else {
@@ -302,6 +339,9 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 			}
 			return nil
 		}
+		if clocksOnly {
+			return backfillClock(ctx, tx, item.id, &parser, e)
+		}
 		if parser.Origin != nil {
 			if err := saveOrigin(ctx, tx, item.id, &parser); err != nil {
 				return err
@@ -317,7 +357,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 			boundary.Turn = parser.Message.Turn
 		}
 		if boundary.Turn != "" && (parser.Boundary != nil || registered != boundary.Turn) {
-			if _, err := group.ExecContext(ctx, tool, item.id, boundary.Turn, parser.Cursor.Session, boundary.Start, boundary.End, boundary.Duration); err != nil {
+			if _, err := group.ExecContext(ctx, tool, item.id, boundary.Turn, parser.Cursor.Session, boundary.Start, boundary.End, boundary.Duration, boundary.FirstMS); err != nil {
 				return err
 			}
 			if root := parser.Cursor.RootSession; tool == usage.Codex && root != "" {
@@ -330,22 +370,35 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState) er
 		if m := parser.Message; m != nil {
 			return saveMessage(ctx, tx, item.id, m)
 		}
+		if e != nil {
+			result, err := stmt.ExecContext(ctx, tool, item.id, e.ID, e.Turn, e.At, e.Rank, e.Legacy, e.Model, e.Project.ID, e.Project.Name,
+				e.Input, e.Output, e.Read, e.Write, e.Reason, e.Missing, e.Partial)
+			if err != nil {
+				return err
+			}
+			// Only attach timing to the winning block. Ignored duplicates
+			// cannot change a newer record's clock.
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				return err
+			}
+			if nativeTiming {
+				err := savePlannerStep(ctx, tx, item.id, e, parser.Step)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if timing := parser.Timing; timing != nil {
-			_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO generation_times(tool,file_id,event_id,elapsed_ms) VALUES(?,?,?,?)`,
-				tool, item.id, timing.EventID, timing.Millis)
-			return err
+			_, err = tx.ExecContext(ctx, putTiming, tool, item.id, timing.EventID, timing.Millis, timing.Clock, timing.FirstMS)
 		}
-		if e == nil {
-			return nil
-		}
-		_, err = stmt.ExecContext(ctx, tool, item.id, e.ID, e.Turn, e.At, e.Rank, e.Legacy, e.Model, e.Project.ID, e.Project.Name,
-			e.Input, e.Output, e.Read, e.Write, e.Reason, e.Missing, e.Partial)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if notes != (Notes{}) {
+	if clocksOnly {
+		issues = prev.issues
+	} else if notes != (Notes{}) {
 		if _, err = tx.ExecContext(ctx, addNotes, tool, item.id, notes.ForkBases, notes.Resets, notes.NonUsage); err != nil {
 			return err
 		}

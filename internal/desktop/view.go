@@ -12,7 +12,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.3.2"
+const Version = "0.4.0"
 const (
 	overview = iota
 	trends

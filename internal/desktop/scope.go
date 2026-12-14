@@ -172,10 +172,7 @@ func backgroundHint(m usage.Metrics) string {
 }
 
 func genHint(m usage.Metrics) string {
-	hint := "缺少回复生成时长，无法计算生成速度。"
-	if m.Timed > 0 {
-		hint = fmt.Sprintf("按 %d 条可计时回复的生成时长加权估算。", m.Timed)
-	}
+	hint := clockHint(m.Rate)
 	if m.Questions > 1 {
 		hint += fmt.Sprintf("\n%d / %d 问有生成计时。", m.TimedQuestions, m.Questions)
 	}

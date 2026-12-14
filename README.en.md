@@ -66,22 +66,24 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## Reading the numbers
 
+The timing features below apply to the **0.4.0 development build**. The downloads above are for 0.3.2.
+
 **趋势** (Trends) opens by default. Its speed chart shows the last 15 calendar minutes. Select today's total for cumulative usage. The 7-day and 30-day charts run through empty days, with tooltips that distinguish missing records from reported zeros.
 
 | Source | What counts | Generation speed |
 | --- | --- | --- |
-| Codex desktop and CLI | Responses and validated counter deltas, including archived and compressed sessions | Estimated from reply timing or a qualifying single-response turn |
-| Claude Code | Final available usage per response, deduplicated across session and subagent logs | Reliable timing unavailable in supported logs |
-| Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Reliable timing unavailable in supported logs |
+| Codex desktop and CLI | Responses and validated counter deltas, including archived and compressed sessions | Uses message clocks, matched output intervals or eligible single-response turns |
+| Claude Code | Final available usage per response, deduplicated across session and subagent logs | Estimated from the initial thinking block through the final block. Request-only timing is labeled as response throughput including the wait. |
+| Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Optional native stream timing for default log locations. Choose **来源 → Antigravity → 开启计时** to enable read-only matching. |
 
-- **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals.
+- **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals. Response throughput includes the initial wait and is tracked separately. Hover over the speed to see available first-token latency.
 - **Token totals** include input and output once. Cache reads and writes belong to input. Reasoning belongs to output. Cache reuse is the share of input tokens read from cache.
 - **Estimated USD cost** is calculated per response using the recorded model, input, cache reads, cache writes, output and applicable context tier. Unpriced responses keep their tokens. An asterisk flags a partial estimate. The [bundled rates](internal/usage/pricing.go) use short-lived cache write prices when applicable. Subscription charges and remaining quota cannot be inferred from this figure.
 - **Projects → sessions → answers** use recorded identifiers. A turn stays together across model changes and midnight. Linked Codex background work contributes to the total and appears separately as a subset. It adds no extra question or generation time.
 
 ## Privacy
 
-TokenDock reads only the source directories you enable. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores conversation text in its index.
+TokenDock reads only the source directories you enable. Antigravity native timing is off by default. A separate grant allows read-only checks of timing and usage metadata in matching conversation databases. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores conversation text in its index.
 
 The local SQLite index includes usage, timing, model and project names, approved directories and salted identifier digests. It relies on OS file permissions and has no additional encryption. Pausing retains history. Clearing a source removes its authorization and derived data while leaving original logs intact. Check your provider terms and organization policy before enabling a source.
 

@@ -98,7 +98,9 @@ type Cursor struct {
 	Previous             *Counts
 	Fork                 bool
 	Start                bool
-	Window               *TurnWindow `json:",omitempty"`
+	Window               *TurnWindow  `json:",omitempty"`
+	Claude               *ClaudeClock `json:",omitempty"`
+	Item                 *ItemWindow  `json:",omitempty"`
 }
 
 type Parser struct {
@@ -115,6 +117,12 @@ type Parser struct {
 	// Origin is the directory used for navigation, separate from the
 	// actual working directory of each accounting event.
 	Origin *SessionOrigin
+	// Step exists only while matching an explicit, finished model response.
+	Step *PlannerStep
+}
+
+type PlannerStep struct {
+	Index, Input int64
 }
 
 func Digest(salt string, fields ...string) string {

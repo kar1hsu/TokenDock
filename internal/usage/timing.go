@@ -17,6 +17,27 @@ type MessageTiming struct {
 	Project            Project
 }
 
+// Some clients record completed reasoning/answer items but omit the
+// per-message content count. Only a matching response can supply tokens.
+type ItemWindow struct {
+	Turn              string
+	Start, End        int64
+	Reasoning, Answer bool
+}
+
+func (p *Parser) finishItems(e *Event, confirmed bool) {
+	w := p.Cursor.Item
+	p.Cursor.Item = nil
+	if w == nil || !confirmed || w.Turn != e.Turn || !w.Answer || e.Partial ||
+		(e.Reason > 0 && !w.Reasoning) || e.At < w.End || e.At-w.End > 1000 ||
+		!ValidStream(e.Output, w.End-w.Start) {
+		return
+	}
+	p.Timing = &Timing{EventID: e.ID, Millis: w.End - w.Start, Clock: ItemClock}
+	// A later task_complete may include work outside this response.
+	p.Cursor.Window = nil
+}
+
 func (p *Parser) messageTiming(line []byte) bool {
 	var l struct {
 		Type      string `json:"type"`
@@ -37,12 +58,43 @@ func (p *Parser) messageTiming(line []byte) bool {
 		return false
 	}
 	v := l.Payload
-	if v.Item.Type != "AgentMessage" || v.Tokens <= 0 || v.Tokens >= 1<<50 || v.Start <= 0 || v.End <= v.Start {
+	if v.Item.Type != "AgentMessage" && v.Item.Type != "Reasoning" {
+		// Command executions and other non-output items make a whole
+		// turn unsuitable even when no function_call record was logged.
+		p.Cursor.Window = nil
+		p.Cursor.Item = nil
+		return true
+	}
+	if v.Start <= 0 || v.End <= v.Start {
+		p.Cursor.Item = nil
 		return true
 	}
 	at := timestamp(l.Timestamp)
 	elapsed := v.End - v.Start
-	if at == 0 || v.End > at+1000 || v.End < at-60000 || elapsed < 100 || elapsed > 24*60*60*1000 {
+	if at == 0 || v.End > at+1000 || v.End < at-60000 || elapsed > 24*60*60*1000 {
+		p.Cursor.Item = nil
+		return true
+	}
+	if v.Item.Type == "Reasoning" || v.Tokens == 0 {
+		turn := Digest(p.Salt, p.Cursor.Session, v.TurnID)
+		w := p.Cursor.Item
+		if v.TurnID == "" || turn != p.Cursor.Turn || v.End < at-1000 ||
+			p.Cursor.Window != nil && v.Start < p.Cursor.Window.Start ||
+			w != nil && (w.Turn != turn || v.Start < w.End || v.Start-w.End > 1000) {
+			p.Cursor.Item = nil
+			return true
+		}
+		if w == nil {
+			w = &ItemWindow{Turn: turn, Start: v.Start}
+			p.Cursor.Item = w
+		}
+		w.End = v.End
+		w.Reasoning = w.Reasoning || v.Item.Type == "Reasoning"
+		w.Answer = w.Answer || v.Item.Type == "AgentMessage"
+		return true
+	}
+	p.Cursor.Item = nil
+	if v.Tokens < 0 || v.Tokens >= 1<<50 || elapsed < 100 {
 		return true
 	}
 	id := Digest(p.Salt, "codex-message", v.Item.ID)
@@ -93,6 +145,14 @@ type TurnWindow struct {
 type Timing struct {
 	EventID string
 	Millis  int64
+	Clock   ClockKind
+	FirstMS int64
+}
+
+// Avoid interpreting flushes, tiny bursts and stale links as decode clocks.
+func ValidStream(tokens, millis int64) bool {
+	return tokens > 1 && tokens < 1<<50 && millis >= 100 && millis <= 3600000 &&
+		tokens*1000 <= 1500*millis
 }
 
 func (p *Parser) observe(e *Event) {
@@ -125,7 +185,7 @@ func (p *Parser) observe(e *Event) {
 // Only the structural discriminator is needed to rule out a tool call. No
 // arguments, text or command output are interpreted as measurements.
 func (p *Parser) rejectToolActivity(line []byte) {
-	if p.Cursor.Window == nil {
+	if p.Cursor.Window == nil && p.Cursor.Item == nil {
 		return
 	}
 	if !bytes.Contains(line, []byte("call")) && !bytes.Contains(line, []byte("exec_command")) &&
@@ -141,12 +201,14 @@ func (p *Parser) rejectToolActivity(line []byte) {
 	}
 	if json.Unmarshal(line, &kind) != nil {
 		p.Cursor.Window = nil
+		p.Cursor.Item = nil
 		return
 	}
 	t := kind.Payload.Type
 	if kind.Type == "compacted" || (kind.Type == "event_msg" || kind.Type == "response_item") &&
 		(strings.Contains(t, "call") || strings.Contains(t, "tool_") || strings.HasPrefix(t, "exec_command") || strings.HasSuffix(t, "aborted") || strings.HasSuffix(t, "error")) {
 		p.Cursor.Window = nil
+		p.Cursor.Item = nil
 	}
 }
 

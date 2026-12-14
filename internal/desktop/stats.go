@@ -400,7 +400,7 @@ func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, c
 				})
 			}
 		})
-		tableHeader("工具", rates != nil)
+		tableHeader("工具", rates != nil, func() bool { return rates != nil && rates.Current().RequestSamples() > 0 })
 		for _, t := range usage.Tools {
 			c, ok := r.ByTool[t]
 			src := d.Sources[t]

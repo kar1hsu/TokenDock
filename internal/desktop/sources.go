@@ -70,6 +70,27 @@ func sourceNotes(src monitor.Source) (string, string) {
 
 func (v *view) sourcePage() {
 	confirm := ui.NewSignal(usage.Tool(""))
+	timing := ui.NewSignal(false)
+	ui.DialogBase(timing, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(black.Alpha(.2)))
+		panel.Style(popStyle, s.Width(402), s.Gap(13), s.Padding(22))
+		ui.Row().Style(row, s.Gap(10)).Children(func() {
+			toolIcon(usage.Gravity, 28)
+			word("开启 Antigravity 原生计时？", 16, s.Semibold, ink)
+		})
+		ui.Text("额外只读访问默认 brain 目录同级的 conversations 文件夹，仅匹配已有日志对应的 .db 文件。").Style(s.TextColor(bodyText), s.FontSize(13), s.LineHeight(1.55))
+		ui.Text("核对步骤时间和用量，提取首字等待与流式时长。不保存正文，不修改客户端。关闭后移除本机计时，保留用量。").Style(caption, s.LineHeight(1.55))
+		v.dialogError()
+		ui.Row().Style(row, s.MarginTop(4), s.Gap(6)).Children(func() {
+			ui.Spacer()
+			action("取消", nil, soft, func() { timing.Set(false) })
+			action("允许只读计时", nil, strong, func() {
+				if v.submit(monitor.Command{Action: monitor.EnableNativeTiming, Tool: usage.Gravity}) {
+					timing.Set(false)
+				}
+			})
+		})
+	})
 	ui.DialogFor(confirm, func(t usage.Tool, panel ui.Element) {
 		panel.Style(popStyle, s.Width(382), s.Gap(14), s.Padding(22))
 		ui.Row().Style(row).Children(func() {
@@ -111,7 +132,7 @@ func (v *view) sourcePage() {
 		for _, t := range usage.Tools {
 			ui.Dynamic(func() {
 				if snap := v.live.Get(); snap != nil {
-					v.sourceRow(t, snap.Sources[t], confirm)
+					v.sourceRow(t, snap.Sources[t], confirm, timing)
 				}
 			})
 			ui.Box().Style(line)
@@ -127,7 +148,7 @@ func (v *view) sourcePage() {
 		ui.Text("“开启”使用默认路径。“选目录”仅授权选中的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
 	})
 }
-func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal[usage.Tool]) {
+func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal[usage.Tool], timing *ui.Signal[bool]) {
 	ui.Row().Style(row, s.Padding(22, 2), s.Gap(18), s.NoShrink(true)).Children(func() {
 		toolIcon(tool, 40)
 		ui.Column().Style(grow, s.Gap(6)).Children(func() {
@@ -154,6 +175,15 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 					hint = "日志中尚未找到可核算的用量。"
 				}
 				word(hint, 11, s.Regular, muted).Tooltip(hint)
+				if tool == usage.Gravity {
+					info := "可额外授权读取同一会话的原生计时"
+					if src.Folder != "" {
+						info = "自选目录仅统计用量，原生计时仅支持默认目录"
+					} else if src.NativeTiming {
+						info = fmt.Sprintf("原生计时   %d / %d 条回复", src.TimedSteps, src.EligibleSteps)
+					}
+					word(info, 11, s.Medium, muted).Tooltip("只读匹配本机数据库。缺少时长、正在写入或校验未通过的回复仅计入用量。")
+				}
 				if notes, details := sourceNotes(src); notes != "" {
 					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Tooltip(details).Children(func() {
 						icon(infoIcon, 13)
@@ -170,6 +200,18 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 			}).Label("为" + tool.Name() + "选择目录")
 			action("开启", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool}) }).Label("开启 " + tool.Name())
 			return
+		}
+		if tool == usage.Gravity && src.Folder == "" {
+			if src.NativeTiming {
+				action("关闭计时", nil, quiet, func() {
+					v.submit(monitor.Command{Action: monitor.DisableNativeTiming, Tool: tool})
+				}).Label("关闭 Antigravity 原生计时").Tooltip("移除本机原生计时，保留 Token 用量")
+			} else if src.Enabled {
+				action("开启计时", nil, soft, func() {
+					v.errorText.Set("")
+					timing.Set(true)
+				}).Label("开启 Antigravity 原生计时")
+			}
 		}
 		action("清除", nil, quiet, func() { v.errorText.Set(""); confirm.Set(tool) }).Label("清除 " + tool.Name())
 		if src.Enabled {

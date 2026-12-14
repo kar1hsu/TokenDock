@@ -27,6 +27,15 @@ END;
 CREATE TEMP TRIGGER IF NOT EXISTS refresh_message AFTER UPDATE ON message_times BEGIN
   INSERT INTO report_changes VALUES(CASE WHEN OLD.turn_id=NEW.turn_id THEN NEW.turn_id ELSE '*' END) ON CONFLICT DO NOTHING;
 END;
+-- Timing metadata may arrive after a transcript stops changing.
+CREATE TEMP TRIGGER IF NOT EXISTS added_clock AFTER INSERT ON generation_times BEGIN
+  INSERT INTO report_changes SELECT turn_id FROM events
+    WHERE (tool,file_id,event_id)=(NEW.tool,NEW.file_id,NEW.event_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS removed_clock AFTER DELETE ON generation_times BEGIN
+  INSERT INTO report_changes SELECT turn_id FROM events
+    WHERE (tool,file_id,event_id)=(OLD.tool,OLD.file_id,OLD.event_id) ON CONFLICT DO NOTHING;
+END;
 CREATE TEMP TRIGGER IF NOT EXISTS refresh_removed_file BEFORE DELETE ON files BEGIN
   INSERT INTO report_changes VALUES('*') ON CONFLICT DO NOTHING;
 END;

@@ -69,7 +69,15 @@ func scopedTrayText(snap *monitor.Snapshot, focus usage.Focus) (menuSpeed, strin
 	}
 	if g := generationText(x.Rate); g != "—" {
 		menu.generated = g
-		tip += "\n生成速度 " + menu.generated + " tok/s（估算）"
+		menu.includesWait = x.IncludesWait()
+		label := "估算"
+		if menu.includesWait {
+			label = "估算，含首字等待"
+		}
+		tip += "\n" + speedTitle(x.Rate) + " " + menu.generated + " tok/s（" + label + "）"
+	}
+	if first := firstTokenText(x.Rate); first != "" {
+		tip += "\n" + first
 	}
 	if x.Responses > 0 {
 		menu.total = totalText(x.Metrics, glance)

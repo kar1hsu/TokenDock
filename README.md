@@ -78,19 +78,21 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## 支持范围与统计口径
 
+以下测速功能适用于本地开发版 **0.4.0**。上方发布包仍为 0.3.2。
+
 | 本地来源 | 用量依据 | 生成速度 |
 | --- | --- | --- |
-| <img src="internal/desktop/icons/codex.png" width="20" alt=""> **Codex** 桌面端与 CLI | 会话、归档及压缩日志中的响应记录或可核算的累计差值 | 有可靠回复计时或符合回退条件时估算 |
-| <img src="internal/desktop/icons/claude.png" width="20" alt=""> **Claude Code** | 会话与子代理日志，按响应去重并优先采用最终用量 | 当前支持的日志缺少可靠计时 |
-| <img src="internal/desktop/icons/antigravity.png" width="20" alt=""> **Google Antigravity** App、IDE 与 CLI | 本地 transcript 中已完成且用量明确的模型步骤 | 当前支持的日志缺少可靠计时 |
+| <img src="internal/desktop/icons/codex.png" width="20" alt=""> **Codex** 桌面端与 CLI | 会话、归档及压缩日志中的响应记录或可核算的累计差值 | 优先用消息计时，缺少内容计数时校验同次响应的输出片段 |
+| <img src="internal/desktop/icons/claude.png" width="20" alt=""> **Claude Code** | 会话与子代理日志，按响应去重并优先采用最终用量 | 由首个思考块和结束时间估算。只有请求总时长时标注「响应速度 · 含等待」 |
+| <img src="internal/desktop/icons/antigravity.png" width="20" alt=""> **Google Antigravity** App、IDE 与 CLI | 本地 transcript 中已完成且用量明确的模型步骤 | 默认目录可在「来源 → Antigravity → 开启计时」中另行授权，按匹配的本机流式时长估算 |
 
-- **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。
+- **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。 仅有请求总耗时的回复单独统计。首字等待可在问答详情和托盘提示中查看。
 - **Token 总量**等于输入加输出。缓存读写已含在输入中，推理已含在输出中。缓存命中率按读取量占输入量的比例计算。
 - **预估费用**按每条响应实际记录的模型、缓存读写和上下文档位分别计价，再汇总为美元。未定价的记录仍计入 Token，部分金额标注 `*`。[离线价表](docs/pricing.md)用于比较 API 等价成本，实际扣费与套餐余额请以服务商账单为准。
 
 ## 本地数据与隐私
 
-TokenDock 只读用户授权的日志。**无需登录、API Key、代理或 Hook**。应用不修改 AI 客户端，不上传数据，也不将对话正文写入索引。
+TokenDock 只读已授权的日志。Antigravity 原生计时默认关闭，单独授权后才会核对相应会话数据库中的计时和用量元数据。**无需登录、API Key、代理或 Hook**。应用不修改 AI 客户端，不上传数据，也不将对话正文写入索引。
 
 会话日志本身可能包含代码和对话。本地 SQLite 索引保存用量、计时、项目名、授权目录和加盐后的标识摘要，受系统文件权限保护，未单独加密。暂停会保留历史统计，清除会移除授权及对应索引，原始日志保持不变。启用前请确认服务条款与组织政策允许处理相关记录。[查看目录和权限边界](docs/guide.md#本机数据与权限)
 

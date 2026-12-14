@@ -8,49 +8,138 @@ import "time"
 const RatePoints = 15
 const RateHistory = RatePoints * time.Minute
 
+// ClockKind describes what the elapsed time actually measures. Zero is the
+// original Codex single-response clock, including in pre-upgrade indexes.
+type ClockKind uint8
+
+const (
+	TurnClock     ClockKind = iota // first token to last token on a single-call turn
+	ItemClock                      // timed output items correlated with one Codex response
+	ThinkingClock                  // Claude's first thinking block to last block
+	StreamClock                    // Antigravity native first token to last token
+	RequestClock                   // request to completion, including the initial wait
+)
+
 type Sample struct {
 	Record
 	GenerationMS  int64
 	MessageTokens int64 // positive for a speed-only item, never consumption
+	Clock         ClockKind
+	FirstMS       int64 // wait until the first output, when independently observed
+}
+
+type clockSum struct {
+	tokens, ms int64
+	count      int
+}
+
+func (c *clockSum) add(tokens, ms int64) {
+	c.tokens += tokens
+	c.ms += ms
+	c.count++
+}
+
+func (c *clockSum) merge(other clockSum) {
+	c.tokens += other.tokens
+	c.ms += other.ms
+	c.count += other.count
+}
+
+func (c clockSum) speed() (float64, bool) {
+	if c.ms <= 0 || c.tokens <= 0 {
+		return 0, false
+	}
+	return float64(c.tokens) * 1000 / float64(c.ms), true
 }
 
 type Rate struct {
 	Totals
-	Responses, Timed int
-	FromMessages     bool
-	Partial          bool
-	generated, ms    int64
+	Responses, Timed          int
+	FromMessages              bool
+	Partial                   bool
+	generation, turn, request clockSum
+	firstTotalMS              int64
+	FirstSamples              int
 }
 
-// Generation is time weighted. A message spans its own start and completion.
-// The fallback begins at the first token, leaving only N-1 tokens to count.
+// Generation never folds in time spent waiting for the first token.
 func (r Rate) Generation() (float64, bool) {
-	if r.ms <= 0 || r.generated <= 0 {
+	r.generation.merge(r.turn)
+	return r.generation.speed()
+}
+
+// Speed prefers measured generation intervals. Callers display the fallback
+// as response throughput and must label that it includes the initial wait.
+func (r Rate) Speed() (float64, bool) {
+	if r.Timed > 0 {
+		return r.Generation()
+	}
+	return r.request.speed()
+}
+
+func (r Rate) IncludesWait() bool  { return r.Timed == 0 && r.request.count > 0 }
+func (r Rate) RequestSamples() int { return r.request.count }
+func (r Rate) HasSpeed() bool      { return r.Timed > 0 || r.request.count > 0 }
+
+func (r Rate) FirstTokenMS() (float64, bool) {
+	if r.FirstSamples == 0 {
 		return 0, false
 	}
-	return float64(r.generated) * 1000 / float64(r.ms), true
+	return float64(r.firstTotalMS) / float64(r.FirstSamples), true
 }
+
+func (r *Rate) addFirst(ms int64) {
+	r.firstTotalMS += ms
+	r.FirstSamples++
+}
+
 func (r *Rate) add(v Sample) {
 	if v.MessageTokens > 0 {
 		if v.GenerationMS > 0 {
 			if !r.FromMessages {
 				r.FromMessages = true
-				r.Timed, r.generated, r.ms = 0, 0, 0
+				// A Codex message replaces only a whole-turn fallback.
+				// Keep independent streams from other providers in this minute.
+				r.Timed -= r.turn.count
+				r.turn = clockSum{}
 			}
 			r.Timed++
-			r.generated += v.MessageTokens
-			r.ms += v.GenerationMS
+			r.generation.add(v.MessageTokens, v.GenerationMS)
 		}
 		return
 	}
 	r.Totals = r.Totals.Plus(v.Record.Totals())
 	r.Partial = r.Partial || v.Partial
 	r.Responses++
-	if !r.FromMessages && !v.Partial && v.GenerationMS > 0 && v.Output > 1 {
-		r.Timed++
-		r.ms += v.GenerationMS
-		r.generated += v.Output - 1
+	if v.Partial || v.GenerationMS <= 0 || v.Output < 2 {
+		return
 	}
+	switch v.Clock {
+	case RequestClock:
+		r.request.add(v.Output, v.GenerationMS)
+		return
+	case TurnClock:
+		if r.FromMessages {
+			return
+		}
+		r.turn.add(v.Output-1, v.GenerationMS)
+	case StreamClock, ThinkingClock:
+		// The native stream starts after token one. A block timer starts
+		// before its content, and includes the entire thinking block.
+		tokens := v.Output
+		if v.Clock == StreamClock {
+			tokens--
+		}
+		r.generation.add(tokens, v.GenerationMS)
+		if v.FirstMS >= 0 {
+			r.addFirst(v.FirstMS)
+		}
+	case ItemClock:
+		r.generation.add(v.Output, v.GenerationMS)
+	default:
+		return
+	}
+	r.Timed++
 }
 
 type Rates struct {

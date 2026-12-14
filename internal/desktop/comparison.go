@@ -16,19 +16,30 @@ const (
 	compareGeneration
 	compareTokens
 	compareCost
+	compareResponse // alternate label and scale for sessions without any decode clock
 )
 const groupSize = 8
 
 func (mode answerMode) title() string {
-	return [...]string{"问答明细", "生成速度 · tok/s", "Token 总量 · tok", "预估费用 · USD"}[mode]
+	return [...]string{"问答明细", "生成速度 · tok/s", "Token 总量 · tok", "预估费用 · USD", "响应速度 · tok/s（含等待）"}[mode]
+}
+
+func (mode answerMode) forSession(x *usage.Session) answerMode {
+	if mode == compareGeneration && x != nil && x.IncludesWait() {
+		return compareResponse
+	}
+	return mode
 }
 
 // No interpolation. A column is always exactly one identifiable question,
 // even if its model calls occupy the same minute as adjacent questions.
 func (mode answerMode) value(m usage.Metrics) (float64, string) {
 	switch mode {
-	case compareGeneration:
-		n, ok := m.Generation()
+	case compareGeneration, compareResponse:
+		n, ok := m.Speed()
+		if mode == compareGeneration && m.IncludesWait() {
+			return 0, "仅响应"
+		}
 		if !ok {
 			return 0, "未计时"
 		}
@@ -51,7 +62,7 @@ func (mode answerMode) value(m usage.Metrics) (float64, string) {
 
 func answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode]) {
 	ui.Row().Style(row, s.NoShrink(true), s.Height(61), s.PaddingTop(9)).Children(func() {
-		ui.Text(func() string { return mode.Get().title() }).Style(section)
+		ui.Text(func() string { return mode.Get().forSession(selected()).title() }).Style(section)
 		ui.Dynamic(func() {
 			x := selected()
 			if x == nil {
@@ -67,10 +78,22 @@ func answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode])
 			}
 		})
 		ui.Spacer()
-		ui.Show(func() bool { x := selected(); return x != nil && x.Questions > 0 }, func() {
+		ui.DynamicOn(func() answerMode {
+			x := selected()
+			if x == nil || x.Questions == 0 {
+				return showList
+			}
+			return compareGeneration.forSession(x)
+		}, func(speed answerMode) {
+			if speed == showList {
+				return
+			}
 			ui.Row().Style(row, s.Gap(2), s.Padding(2), s.Background(field), s.Radius(8)).Children(func() {
 				for i, title := range []string{"列表", "生成速度", "用量", "预估费用"} {
 					m := answerMode(i)
+					if m == compareGeneration && speed == compareResponse {
+						title = "响应速度"
+					}
 					on := func() bool { return mode.Get() == m }
 					b := ui.ButtonBase().Label("逐问"+title).Style(s.Height(24), s.PaddingX(9), s.Radius(6), s.TextColor(muted), s.Hover(s.TextColor(ink)), s.When(on, s.Background(paper), lift, s.TextColor(ink))).
 						OnClick(func() { mode.Set(m) })
@@ -84,6 +107,7 @@ func answerControls(selected func() *usage.Session, mode *ui.Signal[answerMode])
 // end==0 follows new answers. Paging back anchors an ordinal so a new
 // question doesn't move the selected set while it is being inspected.
 func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Signal[int]) {
+	mode = mode.forSession(sess)
 	total := len(sess.Answers)
 	hi := end.Get()
 	if hi <= 0 || hi > total {
@@ -123,7 +147,7 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 	allMissing := true
 	for i := lo; i <= hi; i++ {
 		n, text := mode.value(sess.Answers[total-i].Metrics)
-		if text != "未计时" && text != "待记录" && text != "未定价" {
+		if text != "未计时" && text != "仅响应" && text != "待记录" && text != "未定价" {
 			allMissing = false
 		}
 		peak = max(peak, n)
@@ -154,8 +178,11 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 			if mode == compareCost {
 				hint = label + " · " + localStamp(a.Last) + "\n" + costHint(a.Cost)
 			}
-			if text == "未计时" {
+			if mode == compareGeneration || mode == compareResponse {
 				hint += "\n" + genHint(a.Metrics)
+				if text == "仅响应" {
+					hint += "\n响应速度 " + generationText(a.Rate) + " tok/s（含等待）"
+				}
 			}
 			col, labelColor := pair("#F8B695", "#945031"), bodyText
 			if chosen {
@@ -172,7 +199,7 @@ func (c *scopeView) comparison(sess *usage.Session, mode answerMode, end *ui.Sig
 					w := min(float32(36), box.W*.48)
 					h := max(float32(1), box.H-65)
 					inkColor := labelColor
-					if text == "未计时" || text == "待记录" || text == "未定价" {
+					if text == "未计时" || text == "仅响应" || text == "待记录" || text == "未定价" {
 						inkColor = axis
 					}
 					if val > 0 && peak > 0 {

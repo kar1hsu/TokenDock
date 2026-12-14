@@ -112,7 +112,7 @@ func TestRebuildAllQuestionBoundariesOnce(t *testing.T) {
 	// Simulate 0.1.1 keeping its accounting table and incremental cursors.
 	_, err = s.db.ExecContext(ctx, `DROP TABLE turn_info; DROP TABLE message_times;
     UPDATE files SET version=1;
-    INSERT INTO generation_times SELECT tool,file_id,event_id,1000 FROM events`)
+    INSERT INTO generation_times(tool,file_id,event_id,elapsed_ms) SELECT tool,file_id,event_id,1000 FROM events`)
 	check(t, err)
 	check(t, s.Close())
 	next, err := Open(filepath.Join(home, "local # data"), home)

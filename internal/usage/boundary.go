@@ -8,6 +8,7 @@ type Boundary struct {
 	Turn                  string
 	RootSession, RootTurn string // salted keys, separate from the thread's own clock
 	Start, End, Duration  int64
+	FirstMS               int64 // Codex reports the wait once per foreground task
 }
 
 // Codex writes session_meta.id per thread. Keep that key for accounting,
@@ -80,7 +81,7 @@ func (f *fieldPresent) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-type promptBlocks struct{ tool bool }
+type promptBlocks struct{ tool, thinkingFirst bool }
 
 func (b *promptBlocks) UnmarshalJSON(raw []byte) error {
 	if len(raw) == 0 || raw[0] != '[' {
@@ -92,6 +93,7 @@ func (b *promptBlocks) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return err
 	}
+	b.thinkingFirst = len(blocks) > 0 && blocks[0].Type == "thinking"
 	for _, part := range blocks {
 		if part.Type == "tool_result" {
 			b.tool = true
@@ -100,10 +102,13 @@ func (b *promptBlocks) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func (p *Parser) claudePrompt(line []byte) bool {
+func (p *Parser) claudeStart(line []byte) bool {
 	var l struct {
 		Type    string       `json:"type"`
 		ID      string       `json:"uuid"`
+		Request clockText    `json:"id"`
+		Parent  clockText    `json:"parentUuid"`
+		Subtype string       `json:"subtype"`
 		Session string       `json:"sessionId"`
 		CWD     string       `json:"cwd"`
 		Prompt  string       `json:"promptId"`
@@ -115,13 +120,36 @@ func (p *Parser) claudePrompt(line []byte) bool {
 			Content promptBlocks `json:"content"`
 		} `json:"message"`
 	}
-	if json.Unmarshal(line, &l) != nil || l.Type != "user" {
+	if json.Unmarshal(line, &l) != nil {
 		return false
 	}
-	if l.Meta || l.Compact || l.Message.Content.tool || bool(l.Result) {
+	switch l.Type {
+	case "api-request", "attachment", "system", "user":
+	default:
+		return false
+	}
+	if l.Type == "system" && l.Subtype != "api_error" && l.Subtype != "retry" {
+		return true
+	}
+	if l.Type == "user" && (l.Meta || l.Compact) {
 		return true
 	}
 	p.claudeSession(l.Session)
+	at := timestamp(l.At)
+	switch l.Type {
+	case "api-request":
+		p.rememberStart("send", string(l.Request), at)
+		return true
+	case "attachment":
+		// Collapse the parent link now. The attachment timestamp is not
+		// a clock and its payload is never part of the cursor.
+		p.rememberStart("node", l.ID, p.claudeTime("node", string(l.Parent)))
+		return true
+	}
+	p.rememberStart("node", l.ID, at)
+	if l.Type != "user" || l.Message.Content.tool || bool(l.Result) {
+		return true
+	}
 	p.setOrigin(l.CWD, false)
 	p.Cursor.Turn = ""
 	switch {
@@ -132,6 +160,6 @@ func (p *Parser) claudePrompt(line []byte) bool {
 	default:
 		return true
 	}
-	p.Boundary = &Boundary{Turn: p.Cursor.Turn, Start: timestamp(l.At)}
+	p.Boundary = &Boundary{Turn: p.Cursor.Turn, Start: at}
 	return true
 }

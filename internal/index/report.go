@@ -13,12 +13,14 @@ import (
 
 // Choose one copy before grouping by session, turn or local date. Replayed
 // rollouts, compressed archives and legacy snapshots must agree in every view.
-// When copies tie, keep the one with an identified question and its clock.
+// Resolve timing independently, but only across exact copies of the
+// winning response. Prefer a timed output to a whole turn (clock 0) or
+// an elapsed request. A richer copy must never change token ownership.
 // The hashed turn includes its physical thread. Link evidence can come
 // from a different copy than the winning response. Conflicting root turn
 // IDs leave the spend on its session only.
 const samples = `WITH eligible AS (
-    SELECT e.*,t.session_id,t.started,t.finished,t.duration,
+    SELECT e.*,t.session_id,t.started,t.finished,t.duration,t.first_ms,
        ROW_NUMBER() OVER (PARTITION BY e.tool,e.event_id ORDER BY e.rank DESC,e.at DESC,e.output DESC,
          (t.turn_id<>t.session_id) DESC,(t.finished>0) DESC,(t.started>0) DESC,e.file_id) AS winner
     FROM events e
@@ -26,7 +28,7 @@ const samples = `WITH eligible AS (
     WHERE /* changed usage */ (legacy=0 OR NOT EXISTS(SELECT 1 FROM events m
        WHERE m.tool='codex' AND m.legacy=0 AND m.turn_id=e.turn_id))
 ), messages AS (
-    SELECT m.*,t.session_id,t.started,t.finished,t.duration,
+    SELECT m.*,t.session_id,t.started,t.finished,t.duration,t.first_ms,
        ROW_NUMBER() OVER (PARTITION BY m.tool,m.message_id ORDER BY m.at DESC,
         (t.turn_id<>t.session_id) DESC,(t.finished>0) DESC,(t.started>0) DESC,
         (m.project_id<>'') DESC,(m.model<>'') DESC,m.file_id) AS winner
@@ -44,19 +46,26 @@ const samples = `WITH eligible AS (
 SELECT e.at,e.tool,e.model,e.project_id,e.project_name,COALESCE(a.title,''),
        e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0,
        s.enabled,COALESCE(e.session_id,''),e.turn_id,COALESCE(e.started,0),COALESCE(e.finished,0),COALESCE(e.duration,0),
-       CASE WHEN l.root_session='' THEN e.session_id ELSE COALESCE(l.root_session,'') END,COALESCE(l.root_turn,'')
+       CASE WHEN l.root_session='' THEN e.session_id ELSE COALESCE(l.root_session,'') END,COALESCE(l.root_turn,''),
+       COALESCE(g.clock,0),COALESCE(g.first_ms,0),COALESCE(e.first_ms,0)
 FROM eligible e
 JOIN sources s ON s.tool=e.tool
 LEFT JOIN links l ON e.tool='codex' AND l.turn_id=e.turn_id
 LEFT JOIN aliases a ON a.id=e.project_id
-LEFT JOIN generation_times g ON (g.tool,g.file_id,g.event_id)=(e.tool,e.file_id,e.event_id)
+LEFT JOIN generation_times g ON g.rowid=(
+    SELECT c.rowid FROM generation_times c JOIN events h USING(tool,file_id,event_id)
+    WHERE c.tool=e.tool AND c.event_id=e.event_id AND h.turn_id=e.turn_id
+      AND h.at=e.at AND h.model=e.model AND h.rank=e.rank AND h.partial=e.partial
+      AND h.input=e.input AND h.output=e.output AND h.reasoning=e.reasoning
+      AND h.cache_read=e.cache_read AND h.cache_write=e.cache_write AND h.missing=e.missing
+    ORDER BY (c.clock=0),c.clock,c.file_id LIMIT 1)
     AND NOT EXISTS(SELECT 1 FROM message_times m WHERE m.turn_id=e.turn_id AND m.turn_id<>'')
 WHERE e.winner=1
 UNION ALL
 SELECT m.at,m.tool,m.model,m.project_id,m.project_name,COALESCE(a.title,''),
        0,0,0,0,0,0,0,m.elapsed_ms,m.content_tokens,
        s.enabled,COALESCE(m.session_id,''),m.turn_id,COALESCE(m.started,0),COALESCE(m.finished,0),COALESCE(m.duration,0),
-       '',''
+       '','',0,0,COALESCE(m.first_ms,0)
 FROM messages m
 JOIN sources s ON s.tool=m.tool AND s.enabled=1
 LEFT JOIN aliases a ON a.id=m.project_id
@@ -164,7 +173,8 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 		var enabled bool
 		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &alias,
 			&v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS, &v.MessageTokens,
-			&enabled, &session, &clock.Turn, &clock.Start, &clock.End, &clock.Duration, &clock.RootSession, &clock.RootTurn); err != nil {
+			&enabled, &session, &clock.Turn, &clock.Start, &clock.End, &clock.Duration, &clock.RootSession, &clock.RootTurn,
+			&v.Clock, &v.FirstMS, &clock.FirstMS); err != nil {
 			return err
 		}
 		// Timing-only review samples were omitted by the query. Don't use
