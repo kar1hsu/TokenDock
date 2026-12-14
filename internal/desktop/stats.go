@@ -167,14 +167,17 @@ func (v *view) statsPage(page int) {
 				ui.Row().Style(row, s.Gap(9)).Children(func() {
 					word(m.title(), 14, s.Medium, bodyText)
 					if m == totalView {
-						ui.Box().Style(s.TextColor(axis)).Tooltip("输入与输出之和，包含缓存读取和推理用量").Children(func() { icon(infoIcon, 14) })
+						info := ui.Box().Style(s.TextColor(axis))
+						readingTip(info, "", "输入与输出之和，包含缓存读取和推理用量")
+						info.Children(func() { icon(infoIcon, 14) })
 					} else {
 						action("返回总量", nil, quiet, func() { mode.Set(totalView) }).Style(s.Height(19), s.FontSize(11), s.TextColor(m.color()))
 					}
 					ui.Box().Style(s.Width(1), s.Height(12), s.Background(edge), s.MarginX(3))
 					word(dates, 12, s.Regular, muted)
 				})
-				word(value, 38, s.Semibold, ink).Style(s.LetterSpacing(-1.6), s.When(compact, s.FontSize(33))).Tooltip(value + " tokens")
+				reading := word(value, 38, s.Semibold, ink).Style(s.LetterSpacing(-1.6), s.When(compact, s.FontSize(33)))
+				readingTip(reading, value+" tokens", "")
 			})
 		})
 		tab.controls(data)
