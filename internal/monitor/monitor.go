@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kar1hsu/TokenDock/internal/index"
+	"github.com/kar1hsu/TokenDock/internal/pricefeed"
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
@@ -24,6 +25,9 @@ const (
 	Alias
 	SetPrice
 	ResetPrice
+	SyncPrices
+	EnablePriceAuto
+	DisablePriceAuto
 )
 
 type Command struct {
@@ -40,15 +44,16 @@ type Source struct {
 	Busy, Failed bool
 }
 type Snapshot struct {
-	Prices   usage.PriceBook
-	Activity *usage.Activity
-	Sources  map[usage.Tool]Source
-	Rows     []usage.Bucket
-	Recent   []usage.Sample
-	Aliases  []index.Alias
-	Time     time.Time
-	RateTime time.Time
-	Error    string
+	Prices      usage.PriceBook
+	PriceStatus PriceStatus
+	Activity    *usage.Activity
+	Sources     map[usage.Tool]Source
+	Rows        []usage.Bucket
+	Recent      []usage.Sample
+	Aliases     []index.Alias
+	Time        time.Time
+	RateTime    time.Time
+	Error       string
 }
 
 // Now advances calendar minutes even when the last scan saw no writes.
@@ -90,6 +95,7 @@ type Worker struct {
 
 	// Owned by Run.
 	state    Snapshot
+	download download
 	watches  map[string]context.CancelFunc
 	watching sync.WaitGroup
 }
@@ -97,6 +103,7 @@ type Worker struct {
 func New(db *index.Store, watch Watcher, publish func(*Snapshot)) *Worker {
 	return &Worker{
 		db: db, watch: watch, publish: publish,
+		download: download{fetch: pricefeed.Fetch},
 		commands: make(chan Command, 16), changes: make(chan struct{}, 1),
 		state:   Snapshot{Sources: map[usage.Tool]Source{}},
 		watches: map[string]context.CancelFunc{},
@@ -109,7 +116,7 @@ func (w *Worker) Submit(cmd Command) bool {
 	defer w.mu.Unlock()
 	select {
 	case w.commands <- cmd:
-		if cmd.Action != Refresh && w.cancel != nil {
+		if cmd.Action != Refresh && cmd.Action != SyncPrices && cmd.Action != EnablePriceAuto && cmd.Action != DisablePriceAuto && w.cancel != nil {
 			w.cancel()
 		}
 		return true
@@ -151,6 +158,12 @@ func (w *Worker) load(ctx context.Context) error {
 func (w *Worker) configure(ctx context.Context, c Command) error {
 	var err error
 	w.state.Error = ""
+	if w.state.Time.IsZero() {
+		w.state.PriceStatus.PriceSync, err = w.db.PriceSync(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	switch c.Action {
 	case Enable:
 		err = w.db.Enable(ctx, c.Tool, c.Folder)
@@ -301,6 +314,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 
 func (w *Worker) Run(ctx context.Context) {
 	defer func() {
+		w.stopPrices()
 		for _, stop := range w.watches {
 			stop()
 		}
@@ -332,7 +346,18 @@ func (w *Worker) Run(ctx context.Context) {
 			case <-expiry:
 				w.tick(time.Now())
 				continue
+			case catalog := <-w.download.done:
+				w.finishPrices(ctx, catalog)
+				continue
 			case cmd = <-w.commands:
+				switch cmd.Action {
+				case SyncPrices:
+					w.startPrices(ctx)
+					continue
+				case EnablePriceAuto, DisablePriceAuto:
+					w.setAuto(ctx, cmd.Action == EnablePriceAuto)
+					continue
+				}
 			case <-w.changes:
 				manual = false
 			case <-ticker.C:
@@ -360,6 +385,9 @@ func (w *Worker) Run(ctx context.Context) {
 				// Pricing changes only require the local index, never an extra log scan.
 				continue
 			}
+		}
+		if w.syncDue(time.Now()) {
+			w.startPrices(ctx)
 		}
 		w.scan(ctx, manual)
 	}

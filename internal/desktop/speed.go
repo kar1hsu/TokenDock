@@ -408,7 +408,7 @@ func liveTrend(state *statsReport, pref liveChart, m measure, back func()) {
 	for i, p := range r.Points {
 		values[i], known[i] = point(p)
 	}
-	plot(speedTitle(sample)+"趋势", values, known, minuteLabels(r.Minute), flame, generationLine, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	plot(speedTitle(sample)+"趋势", values, known, minuteLabels(r.Minute), flame, generationLine, axisValue, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		rateTip(p, b, pt, i, r, monitored)
 	})
 }

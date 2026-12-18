@@ -72,7 +72,7 @@ func TestLocalPricingDialog(t *testing.T) {
 		t.Fatal(commands)
 	}
 	updated := next
-	updated.Prices = usage.PriceBook{id: want.Price}
+	updated.Prices = usage.PriceBook{Manual: map[string]usage.Prices{id: want.Price}}
 	v.apply(&updated)
 	tt.Frame()
 	clicks(t, tt, "编辑定价 "+id, "移除自定义定价")
@@ -98,5 +98,56 @@ func TestLocalPricingDialog(t *testing.T) {
 	}
 	if u := tt.Untracked(); len(u) != 0 {
 		t.Fatal(u)
+	}
+}
+
+func TestPricingRefreshControls(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 28, 0, 0, time.Local)
+	v := newView()
+	var actions []monitor.Action
+	v.send = func(c monitor.Command) bool { actions = append(actions, c.Action); return true }
+	d := demo(now)
+	v.apply(d)
+	v.navigate(models)
+	tt := ui.NewTester(v.main, 880, 610)
+	tap(t, tt, "模型定价")
+	if tt.Checked("每日自动同步") || len(actions) != 0 {
+		t.Fatal("opening editor caused a download")
+	}
+	tap(t, tt, "每日自动同步")
+	update := func(status monitor.PriceStatus) {
+		next := *d
+		next.PriceStatus = status
+		if status.Updated > 0 {
+			next.Prices.Synced = usage.Catalog{"gpt-5.3-codex": {Prices: usage.Prices{Input: 1750, Output: 14000, Read: 175, Write: 1750}}}
+		}
+		v.apply(&next)
+		tt.Frame()
+	}
+	var status monitor.PriceStatus
+	status.Automatic, status.Busy = true, true
+	update(status)
+	if !tt.Checked("每日自动同步") || !tt.HasText("同步中…") {
+		t.Fatal(tt.Texts())
+	}
+	status.Busy, status.Updated = false, now.Unix()
+	update(status)
+	if !tt.HasText("已同步") || !tt.HasText("1 个模型 · 最近同步 12/18 12:28") {
+		t.Fatal(tt.Texts())
+	}
+	tt.MoveTo(ui.Point{})
+	snapshot(t, "pricing-synced", tt.Image())
+	tap(t, tt, "立即同步")
+	status.Failed = true
+	update(status)
+	if !tt.HasText("同步失败") || !tt.HasText("已同步") {
+		t.Fatal("cached rates lost on error")
+	}
+	tap(t, tt, "每日自动同步")
+	if len(actions) != 3 || actions[0] != monitor.EnablePriceAuto || actions[1] != monitor.SyncPrices || actions[2] != monitor.DisablePriceAuto {
+		t.Fatal(actions)
+	}
+	if len(tt.Untracked()) != 0 {
+		t.Fatal(tt.Untracked())
 	}
 }

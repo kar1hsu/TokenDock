@@ -89,6 +89,7 @@ type Record struct {
 	Partial bool
 	Fast    bool
 	custom  *Prices
+	synced  *SyncedPrice
 }
 
 // A set of records with the same ID represents one response. A modern Codex

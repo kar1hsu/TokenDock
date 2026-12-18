@@ -79,6 +79,7 @@ var (
 	backIcon     = glyph("M20 12H4M11 5L4 12L11 19")
 	arrowIcon    = glyph("M4 12H20M13 5L20 12L13 19")
 	outIcon      = glyph("M6 18L18 6M6 6H18V18")
+	costIcon     = glyph("M12 2V22 M18 6.5Q16 4.5 12 4.5C5 4.5 4.5 11 12 12C19.5 13 19 19.5 12 19.5Q8 19.5 6 17.5")
 	inIcon       = glyph("M18 6L6 18M6 6V18H18")
 	cacheIcon    = glyph("M19 7L12 3L5 7V17L12 21L19 17Z M5 7L12 11L19 7M12 11V21")
 	chevron      = glyph("M9 5L16 12L9 19")

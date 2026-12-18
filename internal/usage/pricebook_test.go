@@ -57,20 +57,20 @@ func TestLocalPricesAndFastLongContext(t *testing.T) {
 	if long.Input != 4*171001*8000 || long.Read != 4*base.Read || long.Write != 4*base.Write || long.Output != 3*base.Output || long.FastExtra*2 != long.NanoUSD() {
 		t.Fatal(long)
 	}
-	book := PriceBook{id: usd(1, .1, 1.25, 5)}
+	book := PriceBook{Manual: map[string]Prices{id: usd(1, .1, 1.25, 5)}}
 	book.Apply(&r)
 	if c := r.Totals().Cost; c.Custom != 1 || c.Fast != 1 || c.Output != 500*5000*3 || c.Read != 4*100000*100 {
 		t.Fatal(c)
 	}
-	if row := book.Lookup(r.Model); !row.Custom || row.Exact || row.Prices != book[id] || row.Threshold != 272000 {
+	if row := book.Lookup(r.Model); !row.Custom || row.Exact || row.Prices != book.Manual[id] || row.Threshold != 272000 {
 		t.Fatal(row)
 	}
-	book["openai/"+id] = Prices{}
+	book.Manual["openai/"+id] = Prices{}
 	book.Apply(&r)
 	if c := r.Totals().Cost; c.Priced != 1 || c.NanoUSD() != 0 || c.Custom != 1 {
 		t.Fatal(c)
 	}
-	PriceBook(nil).Apply(&r)
+	PriceBook{}.Apply(&r)
 	if r.Totals().Cost != long {
 		t.Fatal("lost bundled price")
 	}
@@ -82,13 +82,13 @@ func TestLocalPricesAndFastLongContext(t *testing.T) {
 	if c := r.Totals().Cost; c.Unpriced != 1 || c.Fast != 0 {
 		t.Fatal(c)
 	}
-	book[r.Model] = usd(1, 1, 1, 1)
+	book.Manual[r.Model] = usd(1, 1, 1, 1)
 	book.Apply(&r)
 	if c := r.Totals().Cost; c.Fast != 0 || c.NanoUSD() != r.Total()*1000 {
 		t.Fatal(c)
 	}
 	r.Model = AutoReviewModel
-	book[r.Model] = usd(100, 100, 100, 100)
+	book.Manual[r.Model] = usd(100, 100, 100, 100)
 	book.Apply(&r)
 	if c := r.Totals().Cost; c != (Estimate{Excluded: 1}) {
 		t.Fatal(c)
@@ -98,4 +98,35 @@ func TestLocalPricesAndFastLongContext(t *testing.T) {
 			t.Errorf("accepted %q", model)
 		}
 	}
+}
+
+func TestPricePriorityAndTiers(t *testing.T) {
+	const base = "gemini-4-neon"
+	const id = base + "-high"
+	r := Record{Tool: Gravity, Model: id, Counts: Counts{Input: 100, Read: 10, Output: 4}}
+	book := PriceBook{Manual: map[string]Prices{}, Synced: Catalog{
+		base: {Prices: usd(1, .1, 1, 5)},
+		id:   {Prices: usd(2, .2, 2, 10), Threshold: 100, Long: usd(5, .5, 5, 20)},
+	}}
+	check := func(n int64, custom, synced int) {
+		t.Helper()
+		book.Apply(&r)
+		c := r.Totals().Cost
+		row := book.Lookup(r.Model)
+		if c.NanoUSD() != n || c.Custom != custom || c.Synced != synced || row.Custom != (custom > 0) || row.Synced != (synced > 0) {
+			t.Fatal(c, row)
+		}
+	}
+	check(90*2000+10*200+4*10000, 0, 1)
+	r.Input++
+	check(91*5000+10*500+4*20000, 0, 1)
+	book.Manual[base] = usd(4, .4, 4, 20)
+	check(91*4000+10*400+4*20000, 1, 0)
+	book.Manual[id] = Prices{}
+	check(0, 1, 0)
+	book.Manual = nil
+	delete(book.Synced, id)
+	check(91*1000+10*100+4*5000, 0, 1)
+	book.Synced = nil
+	check(91*3000+10*150+4*15000, 0, 0)
 }

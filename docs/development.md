@@ -45,6 +45,8 @@ CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview go tool mygo build -platform windows/
 
 常规测试使用临时目录和合成记录，涵盖多来源去重、跨日、压缩归档、断点恢复、局部损坏、隐私、权限开关、筛选及项目合并。[交互测试](../internal/desktop/navigation_test.go)覆盖连续点击、取消筛选、切页恢复、托盘唤回和列表末尾展开。原生桌面测试需要交互式桌面，会短暂打开测试窗口。
 
+定价同步的常规测试使用模拟请求。要单独核对公开接口，可运行 `TOKENDOCK_LIVE_PRICES=1 go test -count=1 -v -run TestLivePriceCatalog ./internal/pricefeed`。该测试仅下载公开价表并输出通过校验的模型数。
+
 ```sh
 CGO_ENABLED=1 go test -race -tags mygo_nowebview ./...
 TOKENDOCK_NATIVE_SMOKE=1 go test -count=1 -tags mygo_nowebview -run '^TestNativeSmoke$' ./internal/desktop

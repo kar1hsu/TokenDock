@@ -41,6 +41,23 @@ func costText(c usage.Estimate) string {
 	return amount
 }
 
+// The narrowest card reserves room for the sparkline. The tooltip and
+// chart header always show the complete amount.
+func cardCost(c usage.Estimate) string {
+	if c.Unpriced > 0 && c.Priced == 0 {
+		return "未定价"
+	}
+	value := costText(c)
+	if len(value) <= 10 {
+		return value
+	}
+	amount := "$" + short((c.NanoUSD()/1_000_000+500)/1000)
+	if strings.HasSuffix(value, "*") {
+		amount += "*"
+	}
+	return amount
+}
+
 func costHint(c usage.Estimate) string {
 	switch {
 	case c.Overflow:
@@ -60,6 +77,9 @@ func costHint(c usage.Estimate) string {
 	if c.Custom > 0 {
 		hint += fmt.Sprintf("\n%d 条使用自定义单价", c.Custom)
 	}
+	if c.Synced > 0 {
+		hint += fmt.Sprintf("\n%d 条使用 models.dev 单价", c.Synced)
+	}
 	if c.Excluded > 0 {
 		hint += fmt.Sprintf("\n%d 条 Codex 自动审批只计用量", c.Excluded)
 	}
@@ -76,7 +96,10 @@ func costHint(c usage.Estimate) string {
 	if c.Write > 0 {
 		hint += "\n缓存写入按短时单价估算。"
 	}
-	return hint + "\n本地价表 " + usage.PriceDate + " · 仅供参考，实际扣费以账单为准。"
+	if c.Priced > c.Custom+c.Synced {
+		hint += "\n内置价表 " + usage.PriceDate
+	}
+	return hint + "\n仅供参考，实际扣费以账单为准。"
 }
 
 // Small, stable secondary text beside a total. Never open a new page

@@ -23,7 +23,7 @@
 
 TokenDock 是一款常驻 **macOS 菜单栏和 Windows 托盘** 的 AI 编程用量统计工具。写代码时看最近一次问答的生成速度和 Token 总量，复盘时按 **项目 → 会话 → 问答** 找到具体用了哪些模型、哪一问花费最高。
 
-![TokenDock 实时趋势，左侧显示生成速度和今日总量，右侧显示输入、输出和缓存命中率，下方列出各工具的预估费用](docs/images/trends.png)
+![TokenDock 实时趋势，左侧显示生成速度和今日总量，右侧显示预估费用、输入、输出和缓存命中率，下方列出各工具的预估费用](docs/images/trends.png)
 
 <p align="center">
   <a href="docs/images/overview.png">会话明细</a> &nbsp;·&nbsp;
@@ -91,7 +91,8 @@ go run -tags mygo_nowebview ./cmd/tokendock
 - **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。仅有请求总耗时的回复单独统计。首字等待可在问答详情和托盘提示中查看。
 - **Token 总量**等于输入加输出。缓存读写已含在输入中，推理已含在输出中。缓存命中率按读取量占输入量的比例计算。
 - **Codex 自动审批**（`codex-auto-review`）在[模型列表](docs/images/system-usage.png)中按用量排名，计入总量和缓存命中率。费用显示「不计价」，不会增加问答次数或影响生成速度。
-- **预估费用**按每条响应的模型、缓存读写、长上下文及可识别的 Codex Fast 档位计算。悬停可核对加价与定价覆盖，部分金额标注 `*`。在「模型 → [模型定价](docs/images/pricing.png)」可搜索、新增或修改[离线单价](docs/pricing.md)。实际扣费以服务商账单为准。
+- **预估费用**按每条响应的模型、缓存读写、长上下文及可识别的 Codex Fast 档位计算。悬停可核对加价与定价覆盖，部分金额标注 `*`。点击右侧费用可查看[费用趋势](docs/images/cost-trend.png)。实际扣费以服务商账单为准。
+- **模型定价**默认使用[本地价表](docs/pricing.md)。在「模型 → [模型定价](docs/images/pricing.png)」可修改单价、立即同步或开启每日自动同步。同步仅下载 [models.dev](https://github.com/anomalyco/models.dev) 公开价表，不发送本机模型列表、用量和会话。手动价格优先，更新价格会重算历史预估。
 
 ## 本地数据与隐私
 

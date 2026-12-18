@@ -14,10 +14,10 @@ const PriceDate = "2026-12-12"
 // Estimate stores nanodollars, so tiny requests add up before rounding for display.
 // Only measured usage can contribute to cost. An unpriced request is not free.
 type Estimate struct {
-	Input, Read, Write, Output               int64
-	Priced, Unpriced, Excluded, Fast, Custom int
-	FastExtra                                int64 // the additional charge, already included in the four components
-	Partial, MissingRead, Overflow           bool
+	Input, Read, Write, Output                       int64
+	Priced, Unpriced, Excluded, Fast, Custom, Synced int
+	FastExtra                                        int64 // the additional charge, already included in the four components
+	Partial, MissingRead, Overflow                   bool
 }
 
 func (e Estimate) NanoUSD() int64 { return e.Input + e.Read + e.Write + e.Output }
@@ -29,7 +29,7 @@ func (e Estimate) Plus(v Estimate) Estimate {
 	return Estimate{
 		Input: e.Input + v.Input, Read: e.Read + v.Read, Write: e.Write + v.Write, Output: e.Output + v.Output,
 		Priced: e.Priced + v.Priced, Unpriced: e.Unpriced + v.Unpriced,
-		Excluded: e.Excluded + v.Excluded, Fast: e.Fast + v.Fast, Custom: e.Custom + v.Custom, FastExtra: e.FastExtra + v.FastExtra,
+		Excluded: e.Excluded + v.Excluded, Fast: e.Fast + v.Fast, Custom: e.Custom + v.Custom, Synced: e.Synced + v.Synced, FastExtra: e.FastExtra + v.FastExtra,
 		Partial: e.Partial || v.Partial, MissingRead: e.MissingRead || v.MissingRead,
 	}
 }
@@ -171,6 +171,13 @@ func (r Record) estimate() Estimate {
 	t, ok := tariffs[id]
 	if r.custom != nil {
 		t.standard, ok = *r.custom, true
+	} else if p := r.synced; p != nil {
+		// A published context tier has explicit prices, not a multiplier
+		// to apply on top of the bundled tier. Fast remains independent.
+		t.standard, t.threshold, ok = p.Prices, 0, true
+		if p.Threshold > 0 && r.Input > p.Threshold {
+			t.standard = p.Long
+		}
 	}
 	if !ok || !valid(r.Counts) {
 		return Estimate{Unpriced: 1}
@@ -200,6 +207,8 @@ func (r Record) estimate() Estimate {
 	}
 	if r.custom != nil {
 		e.Custom = 1
+	} else if r.synced != nil {
+		e.Synced = 1
 	}
 	if long {
 		if t.allFivefold {

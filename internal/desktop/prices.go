@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -37,10 +38,68 @@ func parseUnit(text string) (int64, bool) {
 	return n, err == nil && err2 == nil && n <= 1_000_000_000
 }
 
+func (v *view) priceSyncBar() {
+	type summary struct {
+		monitor.PriceStatus
+		count int
+	}
+	status := ui.NewMemo(func() summary {
+		d := v.current()
+		if d == nil {
+			return summary{}
+		}
+		return summary{d.PriceStatus, len(d.Prices.Synced)}
+	})
+	const hint = "只下载 models.dev 公开价表，不发送本机模型名称、会话或用量。\n开启后每 24 小时检查一次，关闭后保留已同步价格。"
+	ui.Row().Style(row, s.Padding(10, 12), s.Gap(16), s.Background(canvas), s.Radius(10), s.NoShrink(true)).Children(func() {
+		ui.Column().Style(equal, s.Gap(3)).Tooltip(hint).Children(func() {
+			ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Children(func() {
+				word("models.dev", 13, s.Semibold, ink)
+				icon(infoIcon, 13)
+			})
+			ui.Dynamic(func() {
+				state := status.Get()
+				label, col := "尚未同步 · 仅下载公开价表", muted
+				if state.Updated > 0 {
+					label = fmt.Sprintf("%d 个模型 · 最近同步 %s", state.count, time.Unix(state.Updated, 0).Format("01/02 15:04"))
+				}
+				if state.Busy {
+					label = "正在下载并校验价表…"
+				} else if state.Failed {
+					label, col = "同步失败 · 已保留原价表", warning
+					if state.Updated > 0 {
+						label += " · " + time.Unix(state.Updated, 0).Format("01/02 15:04")
+					}
+				}
+				word(label, 11, s.Regular, col)
+			})
+		})
+		ui.DynamicOn(func() bool { return status.Get().Automatic }, func(enabled bool) {
+			on := ui.NewSignal(enabled)
+			ui.Switch(on, "每日自动同步").Label("每日自动同步").Tooltip(hint).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(bodyText)).OnChange(func() {
+				a := monitor.DisablePriceAuto
+				if on.Peek() {
+					a = monitor.EnablePriceAuto
+				}
+				if !v.submit(monitor.Command{Action: a}) {
+					on.Set(enabled)
+				}
+			})
+		})
+		ui.DynamicOn(func() bool { return status.Get().Busy }, func(busy bool) {
+			label := "立即同步"
+			if busy {
+				label = "同步中…"
+			}
+			action(label, refreshIcon, soft, func() { v.submit(monitor.Command{Action: monitor.SyncPrices}) }).Style(s.Width(106)).Disabled(busy).Tooltip(hint)
+		})
+	})
+}
+
 func (v *view) priceEditor(open *ui.Signal[bool]) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(black.Alpha(.2)))
-		panel.Style(popStyle, s.Width(744), s.Height(504), s.Padding(20), s.Gap(12))
+		panel.Style(popStyle, s.Width(744), s.Height(528), s.Padding(20), s.Gap(12))
 		search := ui.NewSignal("")
 		editing := ui.NewSignal(false)
 		var selected usage.PriceRow
@@ -61,6 +120,9 @@ func (v *view) priceEditor(open *ui.Signal[bool]) {
 			v.priceForm(selected, func() { editing.Set(false) })
 		}, func() {
 			preview := v.preview.Peek() != nil
+			if !preview {
+				v.priceSyncBar()
+			}
 			ui.Row().Style(row).Children(func() {
 				ui.TextInput(search).Placeholder("搜索模型 ID").Label("搜索模型 ID").Style(grow)
 				if !preview {
@@ -107,6 +169,12 @@ func (v *view) priceEditor(open *ui.Signal[bool]) {
 							word("自定义", 11, s.Medium, accent)
 						case r.Custom:
 							word("沿用", 11, s.Medium, accent).Tooltip("沿用 " + r.Base + " 的自定义单价")
+						case r.Synced:
+							note := "models.dev 公开价表"
+							if r.Threshold > 0 {
+								note += " · 单次输入超过 " + number(r.Threshold) + " Token 后使用长上下文单价"
+							}
+							word("已同步", 11, s.Medium, turquoise).Tooltip(note)
 						case !r.Known:
 							word("未定价", 11, s.Medium, warning)
 						case r.Used:
@@ -126,7 +194,7 @@ func (v *view) priceEditor(open *ui.Signal[bool]) {
 				})
 			})
 			ui.Box().Style(line)
-			ui.Text("仅保存在本机，修改后会重算历史费用。Codex 自动审批只计用量。").Style(caption)
+			ui.Text("自定义单价优先于同步价和内置价。价格变更会重算历史费用，Codex 自动审批只计用量。").Style(caption)
 		})
 	})
 }
@@ -195,7 +263,7 @@ func (v *view) priceForm(r usage.PriceRow, closeForm func()) {
 		word("基础单价 · 美元 / 百万 Token", 13, s.Medium, ink)
 		ui.Text("普通输入已扣除缓存读取与写入。保存后将按新单价重算本机历史费用。").Style(caption)
 		ui.Dynamic(func() {
-			tier := usage.PriceBook(nil).Lookup(model.Get())
+			tier := usage.PriceBook{}.Lookup(model.Get())
 			if tier.CodexFast {
 				ui.Text("Codex 明确标记为 Fast 或 Priority 的请求按 2 倍计价。").Style(caption)
 			}
@@ -214,7 +282,7 @@ func (v *view) priceForm(r usage.PriceRow, closeForm func()) {
 		if r.Exact {
 			action("移除自定义定价", nil, quiet, func() {
 				submit(monitor.Command{Action: monitor.ResetPrice, Model: r.Model})
-			}).Tooltip("移除后恢复默认单价，没有默认单价的模型将显示未定价。")
+			}).Tooltip("移除后沿用基础型号的自定义价、同步价或内置价。均无匹配时显示未定价。")
 		}
 		ui.Spacer()
 		action("取消", nil, soft, closeForm)

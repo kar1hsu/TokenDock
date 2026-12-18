@@ -63,7 +63,7 @@ func TestFastMigrationAndPriceOverrides(t *testing.T) {
 	check(t, db.SetPrice(ctx, strings.ToUpper(id), &p))
 	const local = 30*1000 + 20*5000 + 70*100
 	result := assertCosts(db, 5*local, 2, 3)
-	if result.Prices[id] != p || len(old.Prices) != 0 || old.Activity.Total.Cost.NanoUSD() != 5*standard {
+	if result.Prices.Manual[id] != p || len(old.Prices.Manual) != 0 || old.Activity.Total.Cost.NanoUSD() != 5*standard {
 		t.Fatal("price wrote through to previous snapshot")
 	}
 	check(t, db.Close())
@@ -71,4 +71,53 @@ func TestFastMigrationAndPriceOverrides(t *testing.T) {
 	assertCosts(db, 5*local, 2, 3)
 	check(t, db.SetPrice(ctx, id, nil))
 	assertCosts(db, 5*standard, 2, 0)
+}
+
+func TestSyncedPricePersistenceAndRecalculation(t *testing.T) {
+	ctx := t.Context()
+	s, home := setup(t)
+	const id = "gpt-6.3-astra"
+	check(t, s.Enable(ctx, usage.Codex, ""))
+	line := strings.Replace(record, "2026-12-11T16:00:00Z", now.UTC().Format(time.RFC3339), 1)
+	save(t, home, ".codex/sessions/rollout-price.jsonl", ctxLine+line+"\n")
+	scan(t, s, usage.Codex)
+	_, err := s.db.Exec(`UPDATE events SET model='gpt-6.3-astra',fast=1`)
+	check(t, err)
+	get := func(s *Store, expected int64) Reports {
+		t.Helper()
+		got, err := s.Reports(ctx, now)
+		check(t, err)
+		f := usage.Filter{Days: usage.Today}
+		r := f.Report(got.Rows, now)
+		if r.Total() != 120 || r.Cost.NanoUSD() != expected || got.Activity.Total.Cost != r.Cost || f.Rates(got.Recent, now).Current().Cost != r.Cost {
+			t.Fatal("report mismatch", r.Cost, expected)
+		}
+		return got
+	}
+	old := get(s, 2*1_068_000)
+	catalog := usage.Catalog{id: {Prices: usage.Prices{Input: 1000, Read: 100, Output: 2000}, Threshold: 99, Long: usage.Prices{Input: 3000, Read: 250, Output: 5000}}}
+	check(t, s.ReplaceCatalog(ctx, catalog, now))
+	const synced = 2 * (30*3000 + 70*250 + 20*5000)
+	fresh := get(s, synced)
+	if old.Activity.Total.Cost.Synced != 0 || fresh.Activity.Total.Cost.Synced != 1 || fresh.Activity.Total.Cost.Fast != 1 {
+		t.Fatal("wrong attribution")
+	}
+	check(t, s.SetPrice(ctx, id, &usage.Prices{}))
+	get(s, 0)
+	check(t, s.SetPrice(ctx, id, nil))
+	get(s, synced)
+	check(t, s.SetPriceAuto(ctx, true))
+	if s.ReplaceCatalog(ctx, usage.Catalog{id: {}}, now.Add(time.Hour)) == nil {
+		t.Fatal("accepted empty rate")
+	}
+	check(t, s.Close())
+	reopened, err := Open(filepath.Join(home, "local # data"), home)
+	check(t, err)
+	defer reopened.Close()
+	state, err := reopened.PriceSync(ctx)
+	check(t, err)
+	if !state.Automatic || state.Updated != now.Unix() {
+		t.Fatal(state)
+	}
+	get(reopened, synced)
 }
