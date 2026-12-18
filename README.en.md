@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1"><code>v0.4.1</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Local only</code>
+  <a href="https://github.com/kar1hsu/TokenDock/releases/tag/v0.5.0"><code>v0.5.0</code></a> &nbsp; <code>macOS 13+</code> &nbsp; <code>Windows x64 / ARM64</code> &nbsp; <code>Offline by default</code>
 </p>
 
 <p align="center">
@@ -37,11 +37,11 @@ TokenDock runs in the **macOS menu bar or Windows system tray**. Check the last 
 
 | Platform | Installer | Portable |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-macos-universal.dmg) | — |
-| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-x64.zip) |
-| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/tokendock-0.4.1-windows-arm64.zip) |
+| macOS 13+ · Apple Silicon and Intel | [Universal DMG](https://github.com/kar1hsu/TokenDock/releases/download/v0.5.0/tokendock-0.5.0-macos-universal.dmg) | — |
+| Windows · x64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.5.0/tokendock-0.5.0-windows-x64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.5.0/tokendock-0.5.0-windows-x64.zip) |
+| Windows · ARM64 | [EXE](https://github.com/kar1hsu/TokenDock/releases/download/v0.5.0/tokendock-0.5.0-windows-arm64-setup.exe) | [ZIP](https://github.com/kar1hsu/TokenDock/releases/download/v0.5.0/tokendock-0.5.0-windows-arm64.zip) |
 
-[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.4.1) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.4.1/SHA256SUMS.txt)
+[Release notes](https://github.com/kar1hsu/TokenDock/releases/tag/v0.5.0) · [SHA-256 checksums](https://github.com/kar1hsu/TokenDock/releases/download/v0.5.0/SHA256SUMS.txt)
 
 The app uses a Simplified Chinese interface. macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. Your operating system may display a warning. For the portable version, extract the full ZIP before running `TokenDock.exe`.
 
