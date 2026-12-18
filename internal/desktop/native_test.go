@@ -117,7 +117,7 @@ func TestNativeSmoke(t *testing.T) {
 		grant := snap.Sources[usage.Gravity]
 		title, _ := scopedTrayText(snap, d.v.focus.Peek())
 		return d.v.page.Peek() == trends && title == (menuSpeed{total: "108"}) &&
-			grant.NativeTiming && grant.ProjectLinks && grant.LinkedSessions == 1 &&
+			grant.GravityMetadata() && grant.LinkedSessions == 1 &&
 			len(snap.Activity.Sessions) == 1 && snap.Activity.Sessions[0].Home.Name == "Studio" && snap.Activity.Sessions[0].Title == "交互设计"
 	})
 	if runtime.GOOS == "darwin" {
@@ -221,18 +221,18 @@ func TestNativeSmoke(t *testing.T) {
 	waitFor("explicit source navigation remembers the report", func() bool {
 		return d.v.page.Peek() == sources && d.v.sourceBack == trends
 	})
-	d.worker.Submit(monitor.Command{Action: monitor.DisableProjectLinks, Tool: usage.Gravity})
-	waitFor("disabling project links preserves timing and usage", func() bool {
+	d.worker.Submit(monitor.Command{Action: monitor.Pause, Tool: usage.Gravity})
+	waitFor("pausing removes Antigravity from active statistics", func() bool {
 		snap := d.v.live.Peek()
 		grant := snap.Sources[usage.Gravity]
-		return grant.NativeTiming && !grant.ProjectLinks && snap.Activity != nil && len(snap.Activity.Sessions) == 2 &&
-			snap.Activity.ByTool[usage.Gravity].Total() == 216 &&
-			snap.Activity.Sessions[1].Home.ID == "unknown" && snap.Activity.Sessions[1].Title == ""
+		return !grant.Enabled && grant.Authorized && snap.Activity != nil &&
+			len(snap.Activity.Sessions) == 1 && snap.Activity.Total.Total() == 1081
 	})
-	d.worker.Submit(monitor.Command{Action: monitor.EnableProjectLinks, Tool: usage.Gravity})
-	waitFor("restoring project links regroups existing usage", func() bool {
+	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
+	waitFor("resuming restores workspace links and timing automatically", func() bool {
 		snap := d.v.live.Peek()
-		return snap.Sources[usage.Gravity].LinkedSessions == 1 && snap.Activity != nil &&
+		grant := snap.Sources[usage.Gravity]
+		return grant.Enabled && grant.GravityMetadata() && grant.LinkedSessions == 1 && snap.Activity != nil &&
 			len(snap.Activity.Sessions) == 2 && snap.Activity.Sessions[1].Home.Name == "Studio" && snap.Activity.Sessions[1].Title == "交互设计"
 	})
 	mygo.RunOnMain(func() { d.show(overview) })

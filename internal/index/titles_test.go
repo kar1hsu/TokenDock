@@ -211,13 +211,13 @@ func TestGravityTitleFollowsGrantAndIgnoresSummary(t *testing.T) {
 		t.Fatal(p)
 	}
 	expectTitle(t, s, usage.Gravity, "交互设计")
-	check(t, s.SetNativeTiming(ctx, false))
-	expectTitle(t, s, usage.Gravity, "交互设计")
-	check(t, s.SetProjectLinks(ctx, false))
-	expectTitle(t, s, usage.Gravity, "")
+	check(t, s.Pause(ctx, usage.Gravity))
+	if len(s.titles[usage.Gravity]) != 0 {
+		t.Fatal("paused source retained titles")
+	}
+	check(t, s.Enable(ctx, usage.Gravity, ""))
 	scan(t, s, usage.Gravity)
-	expectTitle(t, s, usage.Gravity, "")
-	check(t, s.SetProjectLinks(ctx, true))
+	expectTitle(t, s, usage.Gravity, "交互设计")
 	_, err = db.Exec(`ALTER TABLE conversation_summaries DROP COLUMN title`)
 	check(t, err)
 	scan(t, s, usage.Gravity)

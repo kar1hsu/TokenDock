@@ -244,8 +244,8 @@ func demo(now time.Time) *monitor.Snapshot {
 	for i, t := range usage.Tools {
 		status := index.Status{Tool: t, Authorized: true, Enabled: true, Files: 12 + i*7, Updated: now.Unix(), LastEvent: now.UnixMilli()}
 		if t == usage.Gravity {
-			status.ProjectLinks, status.LinkedSessions, status.LinkedTasks = true, 6, 5
-			status.NativeTiming, status.TimedSteps, status.EligibleSteps = true, 117, 120
+			status.LinkedSessions, status.LinkedTasks = 6, 5
+			status.TimedSteps, status.EligibleSteps = 117, 120
 		}
 		d.Sources[t] = monitor.Source{Status: status}
 		for day := 0; day < 30; day++ {

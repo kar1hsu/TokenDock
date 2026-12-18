@@ -267,6 +267,7 @@ func TestClaudeSourceDistinguishesUsageFromIndexUpdate(t *testing.T) {
 	if !tt.HasText("含 Claude CLI") || !tt.HasText("13 个日志文件   ·   最近用量 12/03 17:21   ·   索引更新 12/12 17:21") {
 		t.Fatal(tt.Texts())
 	}
+	tt.Resize(880, 700)
 	snapshot(t, "claude-cli-source", tt.Image())
 }
 

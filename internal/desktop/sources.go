@@ -68,6 +68,32 @@ func sourceNotes(src monitor.Source) (string, string) {
 	return strings.Join(labels, "   ·   "), strings.Join(details, "\n")
 }
 
+func sourceInfo(label, hint string) {
+	ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Tooltip(hint).Children(func() {
+		icon(infoIcon, 13)
+		word(label, 11, s.Regular, muted).Style(equal)
+	})
+}
+
+func gravityNote(src monitor.Source) (string, string) {
+	if src.Folder != "" {
+		return "自选目录仅使用日志内的信息", "只读取所选 brain 目录内的日志，不访问同级数据库。"
+	}
+	const hint = "在默认目录中，只读匹配已收录会话的工作区、父会话、标题和回复计时。\n原生计时显示已匹配回复数与可核对回复总数。缺少计时仍统计用量。"
+	if !src.Authorized || src.Updated == 0 {
+		return "使用默认目录时自动关联项目并匹配原生计时", hint
+	}
+	linked := fmt.Sprintf("已关联 %d 个会话", src.LinkedSessions)
+	if src.LinkedTasks > 0 {
+		linked += fmt.Sprintf("   ·   %d 个子任务", src.LinkedTasks)
+	}
+	timing := "暂无可计时回复"
+	if src.EligibleSteps > 0 {
+		timing = fmt.Sprintf("原生计时 %d / %d 条回复", src.TimedSteps, src.EligibleSteps)
+	}
+	return linked + "   ·   " + timing, hint
+}
+
 func (v *view) sourcePage() {
 	confirm := ui.NewSignal(usage.Tool(""))
 	ui.DialogFor(confirm, func(t usage.Tool, panel ui.Element) {
@@ -145,10 +171,6 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 				path = defaultPath(tool)
 			}
 			word(path, 12, s.Regular, muted).Tooltip(path)
-			if tool == usage.Gravity && !src.Authorized {
-				word("默认关联项目并开启原生计时，只读本机数据，可分别关闭。", 11, s.Regular, muted).
-					Tooltip("仅为已匹配的会话读取同级 conversation_summaries.db 中的工作区、父会话和标题，以及 conversations 中的回复计时。选目录只读日志。")
-			}
 			if src.Authorized {
 				hint := fmt.Sprintf("%d 个日志文件", src.Files)
 				if src.LastEvent > 0 {
@@ -165,19 +187,12 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 					hint = "日志中尚未找到可核算的用量。"
 				}
 				word(hint, 11, s.Regular, muted).Tooltip(hint)
-				if tool == usage.Gravity {
-					if src.Folder != "" {
-						word("自选目录仅使用日志内的信息", 11, s.Regular, muted)
-					} else {
-						v.gravityOptions(src)
-					}
-				}
 				if notes, details := sourceNotes(src); notes != "" {
-					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Tooltip(details).Children(func() {
-						icon(infoIcon, 13)
-						word(notes, 11, s.Regular, muted)
-					})
+					sourceInfo(notes, details)
 				}
+			}
+			if tool == usage.Gravity {
+				sourceInfo(gravityNote(src))
 			}
 		})
 		if !src.Authorized {
@@ -195,43 +210,6 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 		} else {
 			action("继续", nil, strong, func() { v.submit(monitor.Command{Action: monitor.Enable, Tool: tool, Folder: src.Folder}) }).Label("继续 " + tool.Name())
 		}
-	})
-}
-
-// Keep the controls in place when a count changes or one option is off.
-// The worker owns the persisted state. Only a user edit submits a command.
-func (v *view) gravityOptions(src monitor.Source) {
-	option := func(label, hint, count string, active bool, enable, disable monitor.Action) {
-		on := ui.NewSignal(active)
-		ui.Switch(on, label).Label("Antigravity "+label).Tooltip(hint).
-			Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(bodyText)).
-			Disabled(!src.Enabled).OnChange(func() {
-			cmd := disable
-			if on.Peek() {
-				cmd = enable
-			}
-			if !v.submit(monitor.Command{Tool: usage.Gravity, Action: cmd}) {
-				on.Set(!on.Peek())
-			}
-		})
-		if active && src.Updated != 0 {
-			word(count, 11, s.Regular, muted).Tooltip(hint)
-		}
-	}
-	ui.Row().Style(row, s.Gap(20), s.PaddingTop(4)).Children(func() {
-		ui.Row().Style(row, s.Width(244), s.Gap(8)).Children(func() {
-			n := fmt.Sprintf("%d 个会话", src.LinkedSessions)
-			if src.LinkedTasks > 0 {
-				n += fmt.Sprintf(" · %d 个子任务", src.LinkedTasks)
-			}
-			option("关联项目", "只读匹配 conversation_summaries.db 中的工作区、父会话和标题。关闭后隐藏标题，保留用量和计时。",
-				n, src.ProjectLinks, monitor.EnableProjectLinks, monitor.DisableProjectLinks)
-		})
-		ui.Row().Style(row, s.Gap(8)).Children(func() {
-			n := fmt.Sprintf("%d / %d 条回复", src.TimedSteps, src.EligibleSteps)
-			option("原生计时", "只读匹配 conversations 中对应回复的首字等待和流式时长。缺少可靠计时的回复仅计入用量。关闭后保留用量和项目关联。",
-				n, src.NativeTiming, monitor.EnableNativeTiming, monitor.DisableNativeTiming)
-		})
 	})
 }
 

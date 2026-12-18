@@ -421,7 +421,7 @@ func (c *scopeView) toolList() {
 		if a == nil {
 			return
 		}
-		for _, t := range usage.Tools {
+		for _, t := range toolsByUsage(a.ByTool) {
 			m, ok := a.ByTool[t]
 			if !ok {
 				continue

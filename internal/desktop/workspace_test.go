@@ -11,7 +11,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-func TestGravitySourceSwitches(t *testing.T) {
+func TestGravitySourceInfo(t *testing.T) {
 	now := time.Date(2026, 12, 14, 16, 40, 30, 0, time.Local)
 	v := newView()
 	var cmds []monitor.Command
@@ -21,64 +21,37 @@ func TestGravitySourceSwitches(t *testing.T) {
 	v.apply(d)
 	v.page.Set(sources)
 	screen := ui.NewTester(v.main, 884, 700)
-	if !screen.HasText("默认关联项目并开启原生计时，只读本机数据，可分别关闭。") {
+	if !screen.HasText("使用默认目录时自动关联项目并匹配原生计时") {
 		t.Fatal("source scope missing before enable", screen.Texts())
 	}
 	snapshot(t, "native-consent", screen.Image())
 	tap(t, screen, "开启 Antigravity")
-	const projects, timing = "Antigravity 关联项目", "Antigravity 原生计时"
-	update := func(links, clocks bool) {
+	update := func(src monitor.Source, note string) {
 		t.Helper()
 		next := demo(now)
-		src := next.Sources[usage.Gravity]
-		src.ProjectLinks, src.NativeTiming = links, clocks
 		next.Sources[usage.Gravity] = src
 		v.apply(next)
 		screen.Frame()
-		if screen.Checked(projects) != links || screen.Checked(timing) != clocks ||
-			screen.HasText("6 个会话 · 5 个子任务") != links || screen.HasText("117 / 120 条回复") != clocks {
-			t.Fatal(screen.Texts())
+		if !screen.HasExactText(note) || len(screen.Untracked()) > 0 {
+			t.Fatal(screen.Texts(), screen.Untracked())
+		}
+		for _, label := range []string{"Antigravity 关联项目", "Antigravity 原生计时"} {
+			if _, ok := screen.Find(label); ok {
+				t.Fatal("unexpected switch", label)
+			}
 		}
 	}
-	update(true, true)
+	src := demo(now).Sources[usage.Gravity]
+	update(src, "已关联 6 个会话   ·   5 个子任务   ·   原生计时 117 / 120 条回复")
 	snapshot(t, "native-enabled", screen.Image())
-	anchor, ok := screen.Find(timing)
-	if !ok {
-		t.Fatal("missing timing switch")
-	}
-	tap(t, screen, projects)
-	update(false, true)
-	if r, ok := screen.Find(timing); !ok || r != anchor {
-		t.Fatal("timing switch jumped", r, anchor)
-	}
-	tap(t, screen, timing)
-	update(false, false)
-	tap(t, screen, projects)
-	update(true, false)
-	tap(t, screen, timing)
-	update(true, true)
-	want := []monitor.Action{monitor.Enable, monitor.DisableProjectLinks, monitor.DisableNativeTiming, monitor.EnableProjectLinks, monitor.EnableNativeTiming}
-	if len(cmds) != len(want) {
+	src.LinkedTasks, src.TimedSteps, src.EligibleSteps = 0, 0, 0
+	update(src, "已关联 6 个会话   ·   暂无可计时回复")
+	src.Enabled = false
+	update(src, "已关联 6 个会话   ·   暂无可计时回复")
+	src.Enabled, src.Folder = true, "/custom/brain"
+	update(src, "自选目录仅使用日志内的信息")
+	if len(cmds) != 1 || cmds[0].Action != monitor.Enable || cmds[0].Tool != usage.Gravity {
 		t.Fatal(cmds)
-	}
-	for i, a := range want {
-		if cmds[i].Action != a || cmds[i].Tool != usage.Gravity {
-			t.Fatal(cmds)
-		}
-	}
-	v.send = func(monitor.Command) bool { return false }
-	tap(t, screen, timing)
-	if !screen.Checked(timing) {
-		t.Fatal("rejected edit left an incorrect switch state")
-	}
-	next := demo(now)
-	src := next.Sources[usage.Gravity]
-	src.Folder = "/custom/brain"
-	next.Sources[usage.Gravity] = src
-	v.apply(next)
-	screen.Frame()
-	if screen.HasText("关联项目") || screen.HasText("原生计时") || len(screen.Untracked()) > 0 {
-		t.Fatal(screen.Texts(), screen.Untracked())
 	}
 }
 

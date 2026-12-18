@@ -1,12 +1,33 @@
 package desktop
 
 import (
+	"cmp"
 	"embed"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
+
+// Sort a copy so the source page, filters and icons keep their fixed order.
+// A recorded zero precedes a tool without any records. Ties stay stable.
+func toolsByUsage[T interface{ Total() int64 }](totals map[usage.Tool]T) []usage.Tool {
+	tools := usage.Tools
+	slices.SortStableFunc(tools[:], func(a, b usage.Tool) int {
+		x, hasA := totals[a]
+		y, hasB := totals[b]
+		switch {
+		case hasA && !hasB:
+			return -1
+		case !hasA && hasB:
+			return 1
+		default:
+			return cmp.Compare(y.Total(), x.Total())
+		}
+	})
+	return tools[:]
+}
 
 func toolColor(t usage.Tool) s.Color {
 	switch t {

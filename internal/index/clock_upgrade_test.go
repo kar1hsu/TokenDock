@@ -142,8 +142,8 @@ func TestTimingMigrationPreservesUsageAndFillsOldClocks(t *testing.T) {
 	defer next.Close()
 	status, err := next.Status(ctx, usage.Gravity)
 	check(t, err)
-	if !status.NativeTiming || !status.ProjectLinks || !status.Authorized {
-		t.Fatal("missing new options for a default source", status)
+	if !status.GravityMetadata() {
+		t.Fatal("missing metadata for a default source", status)
 	}
 	old, err := next.Reports(ctx, now)
 	check(t, err)

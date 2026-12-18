@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS native_sources(
 CREATE TABLE IF NOT EXISTS workspace_sources(
  tool TEXT PRIMARY KEY REFERENCES sources(tool) ON DELETE CASCADE CHECK(tool='antigravity')
 );
--- The default source includes both types of metadata. Resuming is an
--- UPDATE, so it never resets either preference. Custom folders are log-only.
+-- Default sources own both sets of metadata. Keep the original parent
+-- tables for cascading deletes and compatibility with older indexes.
 CREATE TRIGGER IF NOT EXISTS gravity_defaults AFTER INSERT ON sources
  WHEN NEW.tool='antigravity' AND NEW.folder='' BEGIN
  INSERT INTO native_sources VALUES(NEW.tool);
@@ -152,10 +152,15 @@ type Status struct {
 	Notes
 	LastEvent                   int64
 	NeedsRegroup                bool
-	NativeTiming                bool
 	TimedSteps, EligibleSteps   int
-	ProjectLinks                bool
 	LinkedSessions, LinkedTasks int
+}
+
+// GravityMetadata reports the scope of the source. A custom folder
+// only grants access to logs, even if it points to a default brain path.
+// Pausing stops scans, but keeps the last counts available for display.
+func (st Status) GravityMetadata() bool {
+	return st.Authorized && st.Tool == usage.Gravity && st.Folder == ""
 }
 
 func Open(dir, home string) (*Store, error) {
@@ -196,27 +201,14 @@ func (s *Store) init() error {
 		return err
 	}
 	defer tx.Rollback()
-	// Only default features the previous version could not configure.
-	// In particular an empty native_sources in 0.4.0 can mean a user
-	// explicitly disabled timing. Migrate each choice once, atomically.
-	var hadTiming, hadProjects bool
-	if err := tx.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='native_sources'),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workspace_sources')`).Scan(&hadTiming, &hadProjects); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(schema + reportTracking); err != nil {
 		return err
 	}
-	if !hadTiming {
-		if _, err := tx.Exec(`INSERT INTO native_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder=''`); err != nil {
-			return err
-		}
-	}
-	if !hadProjects {
-		if _, err := tx.Exec(`INSERT INTO workspace_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder=''`); err != nil {
-			return err
-		}
+	// Older indexes may lack either parent row after a switch was turned
+	// off. Backfill both without changing source activation or usage rows.
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO native_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder='';
+		INSERT OR IGNORE INTO workspace_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder=''`); err != nil {
+		return err
 	}
 	// Upgrade clocks and the optional service tier in place. Existing turn clocks use kind
 	// zero, so even paused sources remain readable before the next scan.
@@ -249,20 +241,19 @@ func (s *Store) Status(ctx context.Context, tool usage.Tool) (Status, error) {
         (SELECT COALESCE(SUM(issues),0) FROM files WHERE tool=s.tool),
         (SELECT COALESCE(MAX(at),0) FROM events WHERE tool=s.tool),
         EXISTS(SELECT 1 FROM files WHERE tool=s.tool AND version<?),
-        COALESCE(SUM(n.fork_bases),0), COALESCE(SUM(n.resets),0), COALESCE(SUM(n.non_usage),0),
-        EXISTS(SELECT 1 FROM native_sources WHERE tool=s.tool),
-        EXISTS(SELECT 1 FROM workspace_sources WHERE tool=s.tool)
+        COALESCE(SUM(n.fork_bases),0), COALESCE(SUM(n.resets),0), COALESCE(SUM(n.non_usage),0)
         FROM sources s LEFT JOIN file_notes n ON n.tool=s.tool WHERE s.tool=? GROUP BY s.tool`,
 		groupingVersion(tool), tool).Scan(&st.Enabled, &st.Folder, &st.Updated, &st.Files, &st.Issues, &st.LastEvent,
-		&st.NeedsRegroup, &st.ForkBases, &st.Resets, &st.NonUsage, &st.NativeTiming, &st.ProjectLinks)
+		&st.NeedsRegroup, &st.ForkBases, &st.Resets, &st.NonUsage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
 	st.Authorized = err == nil
-	if err == nil && st.ProjectLinks {
-		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER(WHERE root_session=''), COUNT(*) FILTER(WHERE root_session<>'') FROM gravity_projects`).Scan(&st.LinkedSessions, &st.LinkedTasks)
+	if !st.GravityMetadata() {
+		return st, err
 	}
-	if err == nil && st.NativeTiming {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER(WHERE root_session=''), COUNT(*) FILTER(WHERE root_session<>'') FROM gravity_projects`).Scan(&st.LinkedSessions, &st.LinkedTasks)
+	if err == nil {
 		err = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT g.event_id),COUNT(DISTINCT p.event_id)
 			FROM gravity_steps p LEFT JOIN generation_times g USING(tool,file_id,event_id)`).Scan(&st.TimedSteps, &st.EligibleSteps)
 	}

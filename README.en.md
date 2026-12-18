@@ -66,7 +66,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## Reading the numbers
 
-**Upgrading from 0.3.x** enables project matching and native timing for an existing Antigravity source at the default location. Both options have independent [switches](docs/images/native-enabled.png). Custom folders remain limited to their own logs.
+**Antigravity at the default location** automatically matches projects and native timing, even if either feature was turned off in an earlier version. Paused sources stay paused. Custom folders remain limited to their own logs.
 
 **趋势** (Trends) opens by default. Its speed chart shows the last 15 calendar minutes. Select today's total for cumulative usage. The 7-day and 30-day charts run through empty days, with tooltips that distinguish missing records from reported zeros.
 
@@ -86,7 +86,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## Privacy
 
-All sources start disabled. Default locations include the Codex title index and Antigravity workspace, parent session, title and timing metadata. You can turn off [project matching and native timing](docs/images/native-enabled.png) independently. Choosing a folder limits access to logs inside it. Claude Code titles come from dedicated records in those logs. Titles stay in memory. TokenDock never uses prompts, summaries or message previews to name sessions. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores titles or conversation text in its index.
+All sources start disabled. Default locations include the Codex title index and Antigravity workspace, parent session, title and timing metadata. The [Sources page](docs/images/native-enabled.png) shows linked sessions, subtasks and timing coverage. Choosing a folder limits access to logs inside it. Claude Code titles come from dedicated records in those logs. Titles stay in memory. TokenDock never uses prompts, summaries or message previews to name sessions. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores titles or conversation text in its index.
 
 The local SQLite index includes usage, timing, model and project names, approved directories and salted identifier digests. It relies on OS file permissions and has no additional encryption. Pausing retains history. Clearing a source removes its authorization and derived data while leaving original logs intact. Check your provider terms and organization policy before enabling a source.
 

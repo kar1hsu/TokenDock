@@ -6,68 +6,6 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-// Both options start enabled for a new default source. Pausing preserves
-// them, while custom sources always stay confined to the chosen folder.
-func (s *Store) SetNativeTiming(ctx context.Context, on bool) error {
-	return s.setGravityAccess(ctx, on, false)
-}
-
-// Workspace grouping can be disabled independently of response timing.
-func (s *Store) SetProjectLinks(ctx context.Context, on bool) error {
-	return s.setGravityAccess(ctx, on, true)
-}
-
-func (s *Store) setGravityAccess(ctx context.Context, on, projects bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if on {
-		var allowed bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sources WHERE tool='antigravity' AND enabled=1 AND folder='')`).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return ErrFolder
-		}
-		grant := `INSERT OR IGNORE INTO native_sources VALUES('antigravity')`
-		if projects {
-			grant = `INSERT OR IGNORE INTO workspace_sources VALUES('antigravity')`
-		}
-		if _, err := tx.ExecContext(ctx, grant); err != nil {
-			return err
-		}
-	} else if projects {
-		// Keep user aliases for when the same directory is linked again.
-		if _, err = tx.ExecContext(ctx, `DELETE FROM workspace_sources WHERE tool='antigravity'`); err != nil {
-			return err
-		}
-	} else {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM native_sources WHERE tool='antigravity';
-			DELETE FROM generation_times WHERE tool='antigravity'`); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE files SET version=? WHERE tool='antigravity' AND version=?`,
-			groupingVersion(usage.Gravity), parserVersion(usage.Gravity, true)); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if !on {
-		s.reportMu.Lock()
-		if projects {
-			delete(s.titles, usage.Gravity)
-		}
-		s.reports = nil
-		s.reportMu.Unlock()
-		_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
-	}
-	return err
-}
-
 func (s *Store) plannerResponses(ctx context.Context, file string) ([]plannerResponse, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.event_id,p.ordinal,e.at,p.raw_input,e.output,e.cache_read,e.missing
 		FROM gravity_steps p JOIN events e USING(tool,file_id,event_id)

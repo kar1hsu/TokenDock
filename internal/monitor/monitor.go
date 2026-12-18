@@ -22,10 +22,6 @@ const (
 	Pause
 	Clear
 	Alias
-	EnableNativeTiming
-	DisableNativeTiming
-	EnableProjectLinks
-	DisableProjectLinks
 	SetPrice
 	ResetPrice
 )
@@ -168,15 +164,6 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		err = w.db.SetPrice(ctx, c.Model, &c.Price)
 	case ResetPrice:
 		err = w.db.SetPrice(ctx, c.Model, nil)
-	case EnableNativeTiming, DisableNativeTiming, EnableProjectLinks, DisableProjectLinks:
-		if c.Tool != usage.Gravity {
-			return index.ErrFolder
-		}
-		if c.Action == EnableProjectLinks || c.Action == DisableProjectLinks {
-			err = w.db.SetProjectLinks(ctx, c.Action == EnableProjectLinks)
-		} else {
-			err = w.db.SetNativeTiming(ctx, c.Action == EnableNativeTiming)
-		}
 	}
 	if err != nil {
 		return err
@@ -190,7 +177,7 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 	}
 	w.updateWatches(ctx)
 	if w.state.Time.IsZero() || c.Action != Refresh {
-		if c.Action == Pause || c.Action == Clear || c.Action == DisableNativeTiming || c.Action == DisableProjectLinks {
+		if c.Action == Pause || c.Action == Clear {
 			w.state.Recent = nil
 			w.state.Activity = nil
 		}

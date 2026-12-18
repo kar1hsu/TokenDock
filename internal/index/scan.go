@@ -83,6 +83,7 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 	if err != nil || !st.Enabled {
 		return p, err
 	}
+	gravityMetadata := st.GravityMetadata()
 	old, err := s.states(ctx, t)
 	if err != nil {
 		return p, err
@@ -128,8 +129,8 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 		prev, exists := old[item.id]
 		delete(old, item.id)
 		changed, failed := false, false
-		if !exists || prev.version != parserVersion(t, st.NativeTiming) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
-			if err := s.readFile(ctx, item, &prev, st.NativeTiming); err != nil {
+		if !exists || prev.version != parserVersion(t, gravityMetadata) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
+			if err := s.readFile(ctx, item, &prev, gravityMetadata); err != nil {
 				if ctx.Err() != nil {
 					return p, ctx.Err()
 				}
@@ -143,7 +144,7 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 		if t == usage.Claude && !failed {
 			s.claudeTitle(item, prev.cursor, changed, claude)
 		}
-		if st.NativeTiming && !failed {
+		if gravityMetadata && !failed {
 			updated, err := s.syncNative(ctx, item, prev.native)
 			if err != nil {
 				return p, err
@@ -180,7 +181,7 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 		p.TitlesChanged = s.setTitles(t, claude)
 	case t == usage.Codex && st.Folder == "":
 		p.TitlesChanged = s.syncCodexTitles(ctx)
-	case t == usage.Gravity && st.ProjectLinks && st.Folder == "" && p.Skipped == 0:
+	case gravityMetadata && p.Skipped == 0:
 		titles := make(map[string]string)
 		changed, err := s.syncProjects(ctx, files, titles)
 		if err != nil {
