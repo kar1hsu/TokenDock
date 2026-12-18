@@ -171,6 +171,24 @@ func (r *statsReport) selected(pref liveChart) liveChart {
 	return cumulative
 }
 
+// MyGo prefers the space above an anchor, including the native title bar.
+// Reserve that space in the transparent layer so the bubble opens below
+// the reading. Keep the built-in hover delay, keyboard focus and dismissal.
+func readingTip(anchor ui.Element, title, detail string) {
+	detail = strings.TrimSpace(detail)
+	ui.TooltipBase(anchor, strings.TrimSpace(title+"\n"+detail), func(tip ui.Element) {
+		tip.Style(s.MinHeight(anchor.Bounds().Y), s.MaxWidth(360), s.PaddingX(10))
+		ui.Column().Style(popStyle, s.Padding(10, 13), s.Gap(5), s.Radius(10)).Children(func() {
+			if title != "" {
+				ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink))
+			}
+			if detail != "" {
+				ui.Text(detail).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(bodyText))
+			}
+		})
+	})
+}
+
 // Keep an explicitly chosen total visible when new timing samples arrive.
 func speedHeader(state *statsReport, tab *reportTab) {
 	pref, mode := tab.pref, tab.liveMode
@@ -197,15 +215,17 @@ func speedHeader(state *statsReport, tab *reportTab) {
 				color = bodyText
 			}
 			available := state.available(kind)
-			value, unit, hint, status := "—", "tok", "", ""
+			value, unit, title, hint, status := "—", "tok", "", "", ""
 			if kind == generation {
 				unit = "tok/s"
 				value = generationText(sample)
+				estimated := estimate(value)
 				hint = generationHint(sample)
+				when := minuteName(r.Minute, usage.RatePoints-1-ago)
 				if ago > 0 {
-					status = "上次 " + minuteName(r.Minute, usage.RatePoints-1-ago)
-					value = estimate(value)
-					hint = "显示 " + minuteName(r.Minute, usage.RatePoints-1-ago) + " 的估算值。\n" + hint
+					when = "上次 " + when
+					status = when
+					value = estimated
 				} else if sample.IncludesWait() {
 					status = "含等待"
 				} else if sample.Timed > 0 {
@@ -214,7 +234,8 @@ func speedHeader(state *statsReport, tab *reportTab) {
 					status = "未计时"
 				}
 				if available {
-					hint += " 点击查看近 15 分钟" + speedTitle(sample) + "。"
+					title = when + " · " + estimated + " tok/s"
+					hint += "\n点击查看近 15 分钟的" + speedTitle(sample) + "。"
 				}
 			} else if available {
 				c := state.totals
@@ -222,7 +243,8 @@ func speedHeader(state *statsReport, tab *reportTab) {
 				if len(value) > 6 {
 					value = breakdown(c.Total(), c.Partial, glance)
 				}
-				hint = "今日已记录 " + breakdown(c.Total(), c.Partial, number) + " tokens，含缓存读取和推理。点击查看今日累计用量。"
+				title = "今日总量 · " + breakdown(c.Total(), c.Partial, number) + " tok"
+				hint = "包含缓存读取和推理用量。点击查看今日累计用量。" + systemHint(c.System)
 			} else {
 				status = "待记录"
 				hint = "今日尚未收到用量记录。"
@@ -231,11 +253,12 @@ func speedHeader(state *statsReport, tab *reportTab) {
 				color = axis
 			}
 			b := ui.ButtonBase().Style(s.Align(s.Center), s.Justify(s.Start), s.Radius(8), s.Gap(4)).
-				Label("查看" + kind.label(sample)).Tooltip(hint).Disabled(!available)
+				Label("查看" + kind.label(sample)).Disabled(!available)
+			readingTip(b, title, hint)
 			b.Style(s.MinWidth(0), s.Disabled(s.Opacity(1)))
 			if kind == generation {
-				// Keep the second reading stable as values and badges change.
-				b.Style(s.Width(146), s.When(narrow, s.Width(132)), s.NoShrink(true))
+				// Reserve the full "≈999.9 tok/s" even when the value is short.
+				b.Style(s.Width(184), s.When(narrow, s.Width(168)), s.NoShrink(true))
 			}
 			if available {
 				b.OnClick(func() {
@@ -255,7 +278,7 @@ func speedHeader(state *statsReport, tab *reportTab) {
 					ui.Row().Style(s.Align(s.Baseline), s.PaddingTop(top), s.Gap(6), s.Height(height)).Children(func() {
 						n := word(value, numSize, s.Semibold, color).Style(s.LetterSpacing(-1.25), s.FontFeatures("tnum"))
 						n.Style(s.When(narrow, s.FontSize(numSize-4)))
-						word(unit, unitSize, s.Medium, muted)
+						word(unit, unitSize, s.Medium, muted).Style(s.NoShrink(true))
 					})
 				})
 			})
@@ -385,7 +408,7 @@ func liveTrend(state *statsReport, pref liveChart, m measure, back func()) {
 	for i, p := range r.Points {
 		values[i], known[i] = point(p)
 	}
-	plot(speedTitle(sample)+"趋势", values, known, minuteLabels(r.Minute), flame, generationLine, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	plot(speedTitle(sample)+"趋势", values, known, minuteLabels(r.Minute), flame, generationLine, axisValue, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		rateTip(p, b, pt, i, r, monitored)
 	})
 }

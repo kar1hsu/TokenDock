@@ -101,6 +101,56 @@ func TestCodexReviewThreadsJoinOriginalAnswers(t *testing.T) {
 	}
 }
 
+func TestCodexAutoReviewReplay(t *testing.T) {
+	ctx := t.Context()
+	s, home := setup(t)
+	check(t, s.Enable(ctx, usage.Codex, ""))
+	review := reviewHeader("approver") + linkedTurn("a", "q", usage.AutoReviewModel, now, 1000)
+	file := save(t, home, ".codex/sessions/rollout-approval.jsonl", review)
+	save(t, home, ".codex/archived_sessions/rollout-copy.jsonl", review)
+	read := func(user, system int64) *usage.Activity {
+		t.Helper()
+		scan(t, s, usage.Codex)
+		d, err := s.Reports(ctx, now)
+		check(t, err)
+		r := usage.Filter{Days: usage.Today}.Report(d.Rows, now)
+		live := usage.Filter{}.Rates(d.Recent, now).Current()
+		if r.Total() != user+system || r.System.Total() != system || d.Activity.Total.System != r.System ||
+			d.Activity.Total.Totals != r.Totals || live.Totals != r.Totals || r.Cost.Unpriced != 0 {
+			t.Fatalf("user %d, system %d: %+v, activity %+v, live %+v", user, system, r, d.Activity.Total, live)
+		}
+		return d.Activity
+	}
+	if a := read(0, 1020); len(a.Sessions) != 0 {
+		t.Fatal("approval-only import created a user session")
+	}
+	save(t, home, ".codex/sessions/rollout-parent.jsonl", mainHeader+linkedTurn("q", "q", "gpt-5.3-codex", now, 100))
+	a := read(120, 1020)
+	appendText(t, file, linkedTurn("b", "q", usage.AutoReviewModel, now, 2000))
+	next := read(120, 3040)
+	x := next.Resolve(usage.Focus{})
+	if x.System.Total() != 3040 || x.Total() != 3160 || x.Timed != 1 || x.Session.BackgroundThreads != 0 ||
+		x.BackgroundTokens != 0 || a.Resolve(usage.Focus{}).System.Total() != 1020 {
+		t.Fatal("late approval changed the question, its clock or a published snapshot", x)
+	}
+	s.reports = nil
+	if fresh := read(120, 3040); !reflect.DeepEqual(next, fresh) {
+		t.Fatal("full and incremental grouping differ")
+	}
+	check(t, s.Pause(ctx, usage.Codex))
+	d, err := s.Reports(ctx, now)
+	check(t, err)
+	if r := (usage.Filter{Days: usage.Today}).Report(d.Rows, now); r.Total() != 3160 || r.System.Total() != 3040 || len(d.Activity.Sessions) != 0 || d.Activity.Total.System.Total() != 0 {
+		t.Fatal("pause should preserve historical totals only")
+	}
+	check(t, s.Clear(ctx, usage.Codex))
+	d, err = s.Reports(ctx, now)
+	check(t, err)
+	if len(d.Rows) != 0 || d.Activity.Total.System.Total() != 0 {
+		t.Fatal("clearing the source retained system usage")
+	}
+}
+
 func TestCodexLinkReplayAndIsolation(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)

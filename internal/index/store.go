@@ -19,6 +19,15 @@ import (
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS price_sync(
+ id INTEGER PRIMARY KEY CHECK(id=1), automatic INTEGER NOT NULL DEFAULT 0,
+ updated INTEGER NOT NULL DEFAULT 0, catalog TEXT NOT NULL DEFAULT '{}'
+);
+INSERT OR IGNORE INTO price_sync(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS model_prices(
+ model TEXT PRIMARY KEY, input INTEGER NOT NULL, output INTEGER NOT NULL,
+ cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sources(
  tool TEXT PRIMARY KEY, enabled INTEGER NOT NULL, folder TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT 0
 );
@@ -28,8 +37,8 @@ CREATE TABLE IF NOT EXISTS native_sources(
 CREATE TABLE IF NOT EXISTS workspace_sources(
  tool TEXT PRIMARY KEY REFERENCES sources(tool) ON DELETE CASCADE CHECK(tool='antigravity')
 );
--- The default source includes both types of metadata. Resuming is an
--- UPDATE, so it never resets either preference. Custom folders are log-only.
+-- Default sources own both sets of metadata. Keep the original parent
+-- tables for cascading deletes and compatibility with older indexes.
 CREATE TRIGGER IF NOT EXISTS gravity_defaults AFTER INSERT ON sources
  WHEN NEW.tool='antigravity' AND NEW.folder='' BEGIN
  INSERT INTO native_sources VALUES(NEW.tool);
@@ -64,6 +73,7 @@ CREATE TABLE IF NOT EXISTS events(
  model TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL,
  input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL,
  cache_write INTEGER NOT NULL, reasoning INTEGER NOT NULL, missing INTEGER NOT NULL, partial INTEGER NOT NULL,
+ fast INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(tool,file_id,event_id),
  FOREIGN KEY (tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
 );
@@ -134,7 +144,8 @@ type Store struct {
 	db         *sql.DB
 	home, salt string
 	reportMu   sync.Mutex
-	reports    *reportCache // only the single indexing worker refreshes this view
+	titles     map[usage.Tool]map[string]string // immutable per-source snapshots, in memory only
+	reports    *reportCache                     // only the single indexing worker refreshes this view
 }
 
 type Status struct {
@@ -146,10 +157,15 @@ type Status struct {
 	Notes
 	LastEvent                   int64
 	NeedsRegroup                bool
-	NativeTiming                bool
 	TimedSteps, EligibleSteps   int
-	ProjectLinks                bool
 	LinkedSessions, LinkedTasks int
+}
+
+// GravityMetadata reports the scope of the source. A custom folder
+// only grants access to logs, even if it points to a default brain path.
+// Pausing stops scans, but keeps the last counts available for display.
+func (st Status) GravityMetadata() bool {
+	return st.Authorized && st.Tool == usage.Gravity && st.Folder == ""
 }
 
 func Open(dir, home string) (*Store, error) {
@@ -190,31 +206,18 @@ func (s *Store) init() error {
 		return err
 	}
 	defer tx.Rollback()
-	// Only default features the previous version could not configure.
-	// In particular an empty native_sources in 0.4.0 can mean a user
-	// explicitly disabled timing. Migrate each choice once, atomically.
-	var hadTiming, hadProjects bool
-	if err := tx.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='native_sources'),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workspace_sources')`).Scan(&hadTiming, &hadProjects); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(schema + reportTracking); err != nil {
 		return err
 	}
-	if !hadTiming {
-		if _, err := tx.Exec(`INSERT INTO native_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder=''`); err != nil {
-			return err
-		}
+	// Older indexes may lack either parent row after a switch was turned
+	// off. Backfill both without changing source activation or usage rows.
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO native_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder='';
+		INSERT OR IGNORE INTO workspace_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder=''`); err != nil {
+		return err
 	}
-	if !hadProjects {
-		if _, err := tx.Exec(`INSERT INTO workspace_sources SELECT tool FROM sources WHERE tool='antigravity' AND folder=''`); err != nil {
-			return err
-		}
-	}
-	// Upgrade the optional clocks in place. Existing turn clocks use kind
+	// Upgrade clocks and the optional service tier in place. Existing turn clocks use kind
 	// zero, so even paused sources remain readable before the next scan.
-	for _, col := range [][2]string{{"turn_info", "first_ms"}, {"generation_times", "clock"}, {"generation_times", "first_ms"}} {
+	for _, col := range [][2]string{{"turn_info", "first_ms"}, {"generation_times", "clock"}, {"generation_times", "first_ms"}, {"events", "fast"}} {
 		var exists bool
 		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col[0], col[1]).Scan(&exists); err != nil {
 			return err
@@ -243,20 +246,19 @@ func (s *Store) Status(ctx context.Context, tool usage.Tool) (Status, error) {
         (SELECT COALESCE(SUM(issues),0) FROM files WHERE tool=s.tool),
         (SELECT COALESCE(MAX(at),0) FROM events WHERE tool=s.tool),
         EXISTS(SELECT 1 FROM files WHERE tool=s.tool AND version<?),
-        COALESCE(SUM(n.fork_bases),0), COALESCE(SUM(n.resets),0), COALESCE(SUM(n.non_usage),0),
-        EXISTS(SELECT 1 FROM native_sources WHERE tool=s.tool),
-        EXISTS(SELECT 1 FROM workspace_sources WHERE tool=s.tool)
+        COALESCE(SUM(n.fork_bases),0), COALESCE(SUM(n.resets),0), COALESCE(SUM(n.non_usage),0)
         FROM sources s LEFT JOIN file_notes n ON n.tool=s.tool WHERE s.tool=? GROUP BY s.tool`,
 		groupingVersion(tool), tool).Scan(&st.Enabled, &st.Folder, &st.Updated, &st.Files, &st.Issues, &st.LastEvent,
-		&st.NeedsRegroup, &st.ForkBases, &st.Resets, &st.NonUsage, &st.NativeTiming, &st.ProjectLinks)
+		&st.NeedsRegroup, &st.ForkBases, &st.Resets, &st.NonUsage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
 	st.Authorized = err == nil
-	if err == nil && st.ProjectLinks {
-		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER(WHERE root_session=''), COUNT(*) FILTER(WHERE root_session<>'') FROM gravity_projects`).Scan(&st.LinkedSessions, &st.LinkedTasks)
+	if !st.GravityMetadata() {
+		return st, err
 	}
-	if err == nil && st.NativeTiming {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER(WHERE root_session=''), COUNT(*) FILTER(WHERE root_session<>'') FROM gravity_projects`).Scan(&st.LinkedSessions, &st.LinkedTasks)
+	if err == nil {
 		err = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT g.event_id),COUNT(DISTINCT p.event_id)
 			FROM gravity_steps p LEFT JOIN generation_times g USING(tool,file_id,event_id)`).Scan(&st.TimedSteps, &st.EligibleSteps)
 	}
@@ -287,6 +289,9 @@ func (s *Store) Enable(ctx context.Context, tool usage.Tool, folder string) erro
 
 func (s *Store) Pause(ctx context.Context, t usage.Tool) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE sources SET enabled=0 WHERE tool=?", t)
+	if err == nil {
+		s.setTitles(t, nil)
+	}
 	return err
 }
 
@@ -306,6 +311,7 @@ func (s *Store) Clear(ctx context.Context, t usage.Tool) error {
 		return err
 	}
 	s.reportMu.Lock()
+	delete(s.titles, t)
 	s.reports = nil
 	s.reportMu.Unlock()
 	_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")

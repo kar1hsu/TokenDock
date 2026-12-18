@@ -99,11 +99,10 @@ func TestGravityMatchedMetadataReadOnly(t *testing.T) {
 func TestGravityGrantBackfillAndRevocation(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
-	if err := s.SetNativeTiming(ctx, true); err == nil {
+	if st, err := s.Status(ctx, usage.Gravity); err != nil || st.GravityMetadata() {
 		t.Fatal("accepted without a source")
 	}
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetNativeTiming(ctx, false))
 	save(t, home, gravityTranscript, gravityLines)
 	save(t, home, strings.Replace(gravityTranscript, "_full", "", 1), gravityLines)
 	checkSpeed := func(want float64) {
@@ -124,15 +123,14 @@ func TestGravityGrantBackfillAndRevocation(t *testing.T) {
 		}
 	}
 	path := filepath.Join(home, gravityNative)
-	buildNative(t, path, 2000)
 	scan(t, s, usage.Gravity)
 	checkSpeed(0)
-	check(t, s.SetNativeTiming(ctx, true))
+	buildNative(t, path, 2000)
 	scan(t, s, usage.Gravity)
 	checkSpeed(50)
 	st, err := s.Status(ctx, usage.Gravity)
 	check(t, err)
-	if !st.NativeTiming || st.TimedSteps != 1 || st.EligibleSteps != 1 {
+	if !st.GravityMetadata() || st.TimedSteps != 1 || st.EligibleSteps != 1 {
 		t.Fatal(st)
 	}
 	if p := scan(t, s, usage.Gravity); p.Changed != 0 {
@@ -143,8 +141,9 @@ func TestGravityGrantBackfillAndRevocation(t *testing.T) {
 		t.Fatal(p)
 	}
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetNativeTiming(ctx, false))
-	checkSpeed(0)
+	scan(t, s, usage.Gravity)
+	checkSpeed(50)
+	check(t, s.Clear(ctx, usage.Gravity))
 	for _, table := range []string{"native_sources", "gravity_steps", "gravity_sync", "generation_times"} {
 		var n int
 		check(t, s.db.QueryRow("SELECT COUNT(*) FROM "+table).Scan(&n))
@@ -152,10 +151,6 @@ func TestGravityGrantBackfillAndRevocation(t *testing.T) {
 			t.Fatal("revocation left", table)
 		}
 	}
-	check(t, s.SetNativeTiming(ctx, true))
-	scan(t, s, usage.Gravity)
-	checkSpeed(50)
-	check(t, s.Clear(ctx, usage.Gravity))
 	if sum(t, s) != 0 {
 		t.Fatal("source retained usage after clearing")
 	}
@@ -172,7 +167,6 @@ func TestNativeTimingArrivesAfterTranscript(t *testing.T) {
 	s, home := setup(t)
 	save(t, home, gravityTranscript, gravityLines)
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetNativeTiming(ctx, true))
 	scan(t, s, usage.Gravity)
 	first, err := s.Reports(ctx, now)
 	check(t, err)
@@ -214,7 +208,6 @@ func TestNativeCorrectedStepWhileBusy(t *testing.T) {
 	native := filepath.Join(home, gravityNative)
 	buildNative(t, native, 2000)
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetNativeTiming(ctx, true))
 	scan(t, s, usage.Gravity)
 	first, err := s.Reports(ctx, now)
 	check(t, err)
@@ -239,12 +232,11 @@ func TestNativeTimingRejectsCustomFoldersAndLinks(t *testing.T) {
 	s, home := setup(t)
 	save(t, home, gravityTranscript, gravityLines)
 	check(t, s.Enable(ctx, usage.Gravity, filepath.Join(home, gravityRoot, "brain")))
-	if err := s.SetNativeTiming(ctx, true); err == nil {
+	if st, err := s.Status(ctx, usage.Gravity); err != nil || st.GravityMetadata() {
 		t.Fatal("custom folder escaped grant")
 	}
 	check(t, s.Clear(ctx, usage.Gravity))
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetNativeTiming(ctx, true))
 	target := filepath.Join(home, "elsewhere.db")
 	buildNative(t, target, 2000)
 	path := filepath.Join(home, gravityNative)

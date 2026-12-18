@@ -47,7 +47,7 @@ func gravitySession(t *testing.T, home, id string, child bool) string {
 	return save(t, home, strings.Replace(gravityTranscript, "/example/", "/"+id+"/", 1), body)
 }
 
-func TestDefaultGravityOptionsAcrossUpgrades(t *testing.T) {
+func TestDefaultGravityMetadataAcrossUpgrades(t *testing.T) {
 	for _, tc := range []struct {
 		name                                     string
 		custom, paused, hadTiming, enabledTiming bool
@@ -83,17 +83,17 @@ func TestDefaultGravityOptionsAcrossUpgrades(t *testing.T) {
 				_, err = s.db.Exec(`DROP TABLE gravity_steps; DROP TABLE gravity_sync; DROP TABLE native_sources;`)
 				check(t, err)
 			} else if !tc.enabledTiming {
-				check(t, s.SetNativeTiming(ctx, false))
+				_, err = s.db.Exec(`DELETE FROM native_sources`)
+				check(t, err)
 			}
 			check(t, s.Close())
 			next, err := Open(dir, home)
 			check(t, err)
 			defer next.Close()
-			links := !tc.custom
-			timing := !tc.custom && (!tc.hadTiming || tc.enabledTiming)
+			metadata := !tc.custom
 			st, err := next.Status(ctx, usage.Gravity)
 			check(t, err)
-			if st.Enabled == tc.paused || st.ProjectLinks != links || st.NativeTiming != timing || st.Folder != folder {
+			if st.Enabled == tc.paused || st.GravityMetadata() != metadata || st.Folder != folder {
 				t.Fatal("incorrect migration", st)
 			}
 			if tc.paused && scan(t, next, usage.Gravity).Total != 0 {
@@ -103,22 +103,29 @@ func TestDefaultGravityOptionsAcrossUpgrades(t *testing.T) {
 			scan(t, next, usage.Gravity)
 			st, err = next.Status(ctx, usage.Gravity)
 			check(t, err)
-			if (st.LinkedSessions == 1) != links || (st.TimedSteps == 1) != timing || sum(t, next) != 251 {
-				t.Fatal("metadata or amount inconsistent with source options", st)
+			if (st.LinkedSessions == 1) != metadata || (st.TimedSteps == 1) != metadata || sum(t, next) != 251 {
+				t.Fatal("metadata or amount inconsistent with source scope", st)
 			}
-			check(t, next.SetNativeTiming(ctx, false))
-			check(t, next.SetProjectLinks(ctx, false))
+			// Simulate an existing index from the version with both switches off.
 			check(t, next.Pause(ctx, usage.Gravity))
+			_, err = next.db.Exec(`DELETE FROM native_sources; DELETE FROM workspace_sources;
+				DELETE FROM generation_times; UPDATE files SET version=? WHERE tool='antigravity'`, groupingVersion(usage.Gravity))
+			check(t, err)
 			check(t, next.Close())
 			again, err := Open(dir, home)
 			check(t, err)
 			defer again.Close()
+			if p := scan(t, again, usage.Gravity); p.Total != 0 || sum(t, again) != 251 {
+				t.Fatal("migration resumed a paused source or changed its usage")
+			}
+			_, err = again.db.Exec(`CREATE TEMP TRIGGER keep_events BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'lost usage'); END;`)
+			check(t, err)
 			check(t, again.Enable(ctx, usage.Gravity, folder))
 			scan(t, again, usage.Gravity)
 			st, err = again.Status(ctx, usage.Gravity)
 			check(t, err)
-			if !st.Enabled || st.ProjectLinks || st.NativeTiming || st.LinkedSessions != 0 || st.TimedSteps != 0 || sum(t, again) != 251 {
-				t.Fatal("preference lost on restart or resume", st)
+			if !st.Enabled || st.GravityMetadata() != metadata || (st.LinkedSessions == 1) != metadata || (st.TimedSteps == 1) != metadata || sum(t, again) != 251 {
+				t.Fatal("incorrect scope or backfill after resume", st)
 			}
 		})
 	}
@@ -130,8 +137,6 @@ func TestGravityProjectAndChildGrouping(t *testing.T) {
 	ctx := t.Context()
 	s, home := setup(t)
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetProjectLinks(ctx, false))
-	check(t, s.SetNativeTiming(ctx, false))
 	check(t, s.Enable(ctx, usage.Codex, ""))
 	db := catalogDB(t, home)
 	for i := 0; i < 3; i++ {
@@ -140,12 +145,7 @@ func TestGravityProjectAndChildGrouping(t *testing.T) {
 	}
 	for i := 0; i < 7; i++ {
 		id := fmt.Sprintf("agi-private-%d", i)
-		parent := ""
-		if i >= 2 {
-			parent = "agi-private-0"
-		}
 		gravitySession(t, home, id, i >= 2)
-		addCatalogRow(t, db, id, exampleRoots, parent)
 	}
 	save(t, home, strings.ReplaceAll(strings.Replace(gravityTranscript, "example", "agi-private-0", 1), "_full", ""), gravityLines)
 	addCatalogRow(t, db, "unindexed", exampleRoots, "")
@@ -159,7 +159,13 @@ func TestGravityProjectAndChildGrouping(t *testing.T) {
 	_, err = s.db.Exec(`CREATE TEMP TRIGGER keep_accounting BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'touched usage');END;
  CREATE TEMP TRIGGER retain_usage BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'lost usage');END;`)
 	check(t, err)
-	check(t, s.SetProjectLinks(ctx, true))
+	for i := 0; i < 7; i++ {
+		parent := ""
+		if i >= 2 {
+			parent = "agi-private-0"
+		}
+		addCatalogRow(t, db, fmt.Sprintf("agi-private-%d", i), exampleRoots, parent)
+	}
 	if p := scan(t, s, usage.Gravity); p.Changed == 0 {
 		t.Fatal("late links not detected")
 	}
@@ -181,7 +187,7 @@ func TestGravityProjectAndChildGrouping(t *testing.T) {
 	grouped := read()
 	st, err := s.Status(ctx, usage.Gravity)
 	check(t, err)
-	if st.NativeTiming || !st.ProjectLinks || st.LinkedSessions != 2 || st.LinkedTasks != 5 || len(grouped.Activity.Sessions) != 5 {
+	if !st.GravityMetadata() || st.TimedSteps != 0 || st.LinkedSessions != 2 || st.LinkedTasks != 5 || len(grouped.Activity.Sessions) != 5 {
 		t.Fatal(st, len(grouped.Activity.Sessions))
 	}
 	project := grouped.Activity.Sessions[0].Home
@@ -233,10 +239,12 @@ func TestGravityProjectAndChildGrouping(t *testing.T) {
 			t.Fatal("stored native identifiers or other source fields")
 		}
 	}
-	check(t, s.SetProjectLinks(ctx, false))
+	_, err = db.Exec(`DELETE FROM conversation_summaries`)
+	check(t, err)
+	scan(t, s, usage.Gravity)
 	restored := read()
 	if len(restored.Activity.Sessions) != 10 || len(grouped.Activity.Sessions) != 5 {
-		t.Fatal("disable changed earlier snapshot or lost rows")
+		t.Fatal("removed links changed earlier snapshot or lost rows")
 	}
 	for _, session := range restored.Activity.Sessions {
 		if session.Tool == usage.Gravity && session.Home.ID != "unknown" {
@@ -259,21 +267,18 @@ func TestWorkspaceCatalogWALAndRevocation(t *testing.T) {
 	gravitySession(t, home, "example", false)
 	buildNative(t, filepath.Join(home, gravityNative), 2000)
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetProjectLinks(ctx, false))
-	check(t, s.SetNativeTiming(ctx, true))
-	addCatalogRow(t, db, "example", exampleRoots, "")
 	scan(t, s, usage.Gravity)
-	assert := func(want string, speed bool) {
+	assert := func(want string) {
 		t.Helper()
 		r, err := s.Reports(ctx, now)
 		check(t, err)
 		x := r.Activity.Resolve(usage.Focus{})
-		if x.Session == nil || x.Session.Home.Name != want || x.HasSpeed() != speed || x.Total() != 251 {
-			t.Fatal(want, speed, x)
+		if x.Session == nil || x.Session.Home.Name != want || !x.HasSpeed() || x.Total() != 251 {
+			t.Fatal(want, x)
 		}
 	}
-	assert("未归属项目", true)
-	check(t, s.SetProjectLinks(ctx, true))
+	assert("未归属项目")
+	addCatalogRow(t, db, "example", exampleRoots, "")
 	files := func() map[string][]byte {
 		t.Helper()
 		path := filepath.Join(home, summaryDB)
@@ -293,44 +298,43 @@ func TestWorkspaceCatalogWALAndRevocation(t *testing.T) {
 		t.Fatal("missing test WAL")
 	}
 	scan(t, s, usage.Gravity)
-	assert("Example", true)
+	assert("Example")
 	if !reflect.DeepEqual(before, files()) {
 		t.Fatal("source DB, WAL or shared memory changed")
 	}
 	_, err = db.Exec(`BEGIN;UPDATE conversation_summaries SET workspace_uris='["file:///work/Uncommitted"]'`)
 	check(t, err)
 	scan(t, s, usage.Gravity)
-	assert("Example", true)
+	assert("Example")
 	_, err = db.Exec(`ROLLBACK`)
 	check(t, err)
 	addCatalogRow(t, db, "example", `["file:///work/Renamed"]`, "")
 	if p := scan(t, s, usage.Gravity); p.Changed == 0 {
 		t.Fatal("stale workspace")
 	}
-	assert("Renamed", true)
-	check(t, s.SetNativeTiming(ctx, false))
-	assert("Renamed", false)
+	assert("Renamed")
 	addCatalogRow(t, db, "example", `["file:///work/A","file:///work/B"]`, "")
 	scan(t, s, usage.Gravity)
-	assert("未归属项目", false)
+	assert("未归属项目")
 	addCatalogRow(t, db, "example", exampleRoots, "")
 	scan(t, s, usage.Gravity)
-	assert("Example", false)
+	assert("Example")
 	names, err := s.Aliases(ctx)
 	check(t, err)
 	if len(names) != 1 || names[0].Project.Name != "Example" {
 		t.Fatal(names)
 	}
 	check(t, s.SetAlias(ctx, names[0].Project.ID, "Workspace alias"))
-	assert("Workspace alias", false)
-	check(t, s.SetProjectLinks(ctx, false))
-	assert("未归属项目", false)
+	assert("Workspace alias")
+	addCatalogRow(t, db, "example", "[]", "")
+	scan(t, s, usage.Gravity)
+	assert("未归属项目")
 	if names, err = s.Aliases(ctx); err != nil || len(names) != 0 {
 		t.Fatal("stale alias", err, names)
 	}
-	check(t, s.SetProjectLinks(ctx, true))
+	addCatalogRow(t, db, "example", exampleRoots, "")
 	scan(t, s, usage.Gravity)
-	assert("Workspace alias", false)
+	assert("Workspace alias")
 	check(t, s.Clear(ctx, usage.Gravity))
 	var remaining int
 	check(t, s.db.QueryRow("SELECT COUNT(*) FROM aliases").Scan(&remaining))
@@ -370,16 +374,15 @@ func TestWorkspaceIsolationAndMissingParents(t *testing.T) {
 	addCatalogRow(t, db, "conflict", exampleRoots, "parent")
 	// Same identifier from a different Antigravity client cannot reuse this DB.
 	save(t, home, strings.NewReplacer("antigravity/", "antigravity-ide/", "example", "parent").Replace(gravityTranscript), gravityLines)
-	if s.SetProjectLinks(ctx, true) == nil {
+	if st, err := s.Status(ctx, usage.Gravity); err != nil || st.GravityMetadata() {
 		t.Fatal("enabled before source")
 	}
 	check(t, s.Enable(ctx, usage.Gravity, filepath.Join(home, gravityRoot, "brain")))
-	if s.SetProjectLinks(ctx, true) == nil {
+	if st, err := s.Status(ctx, usage.Gravity); err != nil || st.GravityMetadata() {
 		t.Fatal("expanded a custom folder")
 	}
 	check(t, s.Clear(ctx, usage.Gravity))
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetProjectLinks(ctx, true))
 	scan(t, s, usage.Gravity)
 	read := func() *usage.Activity {
 		t.Helper()
@@ -428,14 +431,14 @@ func TestWorkspaceIsolationAndMissingParents(t *testing.T) {
 	check(t, s.Clear(ctx, usage.Gravity))
 	st, err := s.Status(ctx, usage.Gravity)
 	check(t, err)
-	if st.ProjectLinks || st.NativeTiming || st.LinkedSessions != 0 || st.LinkedTasks != 0 {
+	if st.GravityMetadata() || st.LinkedSessions != 0 || st.LinkedTasks != 0 {
 		t.Fatal("grant survived clear", st)
 	}
 	check(t, s.Enable(ctx, usage.Gravity, ""))
 	scan(t, s, usage.Gravity)
 	st, err = s.Status(ctx, usage.Gravity)
 	check(t, err)
-	if !st.NativeTiming || !st.ProjectLinks || st.LinkedSessions == 0 || st.LinkedTasks != 0 {
+	if !st.GravityMetadata() || st.LinkedSessions == 0 || st.LinkedTasks != 0 {
 		t.Fatal("new source failed to apply defaults", st)
 	}
 }
@@ -451,7 +454,6 @@ func TestWorkspaceCatalogRejectsUnsafeAndUnstableFiles(t *testing.T) {
 	target := filepath.Join(home, "outside.db")
 	check(t, os.Rename(file, target))
 	check(t, s.Enable(ctx, usage.Gravity, ""))
-	check(t, s.SetProjectLinks(ctx, true))
 	assert := func(want int) {
 		t.Helper()
 		scan(t, s, usage.Gravity)

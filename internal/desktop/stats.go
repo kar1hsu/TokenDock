@@ -41,7 +41,7 @@ func options(d *monitor.Snapshot) choices {
 	now := d.Now()
 	start := usage.TrendStart(now).UnixMilli()
 	for _, m := range d.Recent {
-		if m.MessageTokens > 0 && m.At >= start && m.At <= now.UnixMilli() {
+		if m.MessageTokens > 0 && m.At >= start && m.At <= now.UnixMilli() && !usage.IsSystemReview(m.Tool, m.Model) {
 			add(m.Model, m.Project)
 		}
 	}
@@ -122,8 +122,11 @@ func (v *view) statsPage(page int) {
 	data := ui.NewMemo(func() *statsReport { return v.report(tab) })
 	mode, pref := tab.history, tab.pref
 	aliases := ui.NewSignal(false)
+	prices := ui.NewSignal(false)
 	if page == projects {
 		v.aliasEditor(aliases)
+	} else if page == models {
+		v.priceEditor(prices)
 	}
 	size := ui.Current().Size()
 	compact := func() bool { return size.Get().Height < 675 }
@@ -153,13 +156,17 @@ func (v *view) statsPage(page int) {
 				})
 				if page == projects && len(d.Aliases) > 0 {
 					action("项目别名", editIcon, soft, func() { aliases.Set(true) })
+				} else if page == models {
+					action("模型定价", editIcon, soft, func() { prices.Set(true) })
 				}
 				return
 			}
 			m := mode.Get()
-			value := number(m.value(report.Counts))
+			value := number(m.value(report.Totals))
 			if len(report.ByTool) == 0 {
 				value = "—"
+			} else if m == costView {
+				value = costText(report.Cost)
 			} else if m == readView {
 				value = breakdown(report.Read, report.Missing&usage.NoRead != 0, number)
 			}
@@ -167,14 +174,25 @@ func (v *view) statsPage(page int) {
 				ui.Row().Style(row, s.Gap(9)).Children(func() {
 					word(m.title(), 14, s.Medium, bodyText)
 					if m == totalView {
-						ui.Box().Style(s.TextColor(axis)).Tooltip("输入与输出之和，包含缓存读取和推理用量").Children(func() { icon(infoIcon, 14) })
+						info := ui.Box().Style(s.TextColor(axis))
+						readingTip(info, "", "输入与输出之和，包含缓存读取和推理用量")
+						info.Children(func() { icon(infoIcon, 14) })
 					} else {
 						action("返回总量", nil, quiet, func() { mode.Set(totalView) }).Style(s.Height(19), s.FontSize(11), s.TextColor(m.color()))
 					}
 					ui.Box().Style(s.Width(1), s.Height(12), s.Background(edge), s.MarginX(3))
 					word(dates, 12, s.Regular, muted)
 				})
-				word(value, 38, s.Semibold, ink).Style(s.LetterSpacing(-1.6), s.When(compact, s.FontSize(33))).Tooltip(value + " tokens")
+				reading := word(value, 38, s.Semibold, ink).Style(s.LetterSpacing(-1.6), s.When(compact, s.FontSize(33)))
+				hint := ""
+				if m == totalView {
+					hint = systemHint(report.System)
+				}
+				if m == costView {
+					readingTip(reading, "", costHint(report.Cost))
+				} else {
+					readingTip(reading, value+" tokens", hint)
+				}
 			})
 		})
 		tab.controls(data)
@@ -319,6 +337,7 @@ func metrics(r usage.Report, mode *ui.Signal[measure], live bool) {
 			label, value, detail, tip string
 			ic                        *ui.SVG
 		}{
+			{costView, "预估费用", cardCost(r.Cost), "", costHint(r.Cost), costIcon},
 			{inputView, "输入", short(r.Input), detail("缓存写入", r.Write, usage.NoWrite), "输入 " + number(r.Input), inIcon},
 			{outputView, "输出", breakdown(r.Output, r.Partial, short), detail("其中推理", r.Reason, usage.NoReason), "输出 " + breakdown(r.Output, r.Partial, number), outIcon},
 			{readView, "缓存命中率", cacheRate(r.Counts), detail("缓存读取", r.Read, usage.NoRead), "缓存读取量 ÷ 输入量，缺少明细时不计算比例", cacheIcon},
@@ -331,36 +350,51 @@ func metrics(r usage.Report, mode *ui.Signal[measure], live bool) {
 			if live {
 				hint = stat.tip + " · 查看今日累计" + stat.key.title()
 			}
+			disabled := waiting
+			if stat.key == costView {
+				disabled = waiting || r.Cost.Priced == 0 || r.Cost.Overflow
+				hint = stat.tip
+				if !disabled {
+					hint += "\n点击查看费用趋势。"
+				}
+			}
 			if waiting {
 				stat.value = "—"
 				hint = "已收到回复计时，等待今日用量记录。"
 			}
-			b := ui.ButtonBase().Style(equal, s.MinHeight(0), s.Align(s.Center), s.Justify(s.Start), s.PaddingX(15), s.Gap(13), s.Radius(12),
+			b := ui.ButtonBase().Style(equal, s.MinHeight(0), s.Align(s.Center), s.Justify(s.Start), s.PaddingX(13), s.Gap(6), s.Radius(12),
 				s.Hover(s.Background(ink.Alpha(.04))), s.When(on, s.Background(stat.key.color().Alpha(.09))), s.Disabled(s.Opacity(1))).
-				Label("查看" + stat.key.title() + "趋势").Tooltip(hint).Disabled(waiting)
-			if !waiting {
+				Label("查看" + stat.key.title() + "趋势").Tooltip(hint).Disabled(disabled)
+			if !disabled {
 				b.OnClick(func() { mode.Set(stat.key) })
 			}
 			b.Children(func() {
-				ui.Column().Style(grow, s.Gap(4)).Children(func() {
-					ui.Row().Style(row, s.Gap(5), s.TextColor(muted)).Children(func() {
-						icon(stat.ic, 14)
+				ui.Column().Style(equal, s.Gap(1)).Children(func() {
+					ui.Row().Style(row, s.Gap(4), s.TextColor(muted)).Children(func() {
+						icon(stat.ic, 13)
 						label := stat.label
 						if live && stat.key != readView {
 							label = "今日" + label
 						}
-						word(label, 12, s.Medium, bodyText)
+						word(label, 11, s.Medium, bodyText)
 					})
-					ui.Row().Style(row, s.Gap(8)).Children(func() {
-						word(stat.value, 22, s.Semibold, ink).Style(s.LetterSpacing(-.65), s.When(compact, s.FontSize(19)))
-					})
-					word(stat.detail, 11, s.Regular, muted)
+					word(stat.value, 20, s.Semibold, ink).Style(num, s.LetterSpacing(-.5), s.When(compact, s.FontSize(17)))
 				})
-				if stat.key == readView {
-					cacheRing(r.Counts, stat.key.color(), compact)
-				} else {
-					sparkline(r, stat.key)
-				}
+				ui.Column().Style(s.Width(102), s.Align(s.End), s.Gap(2)).Children(func() {
+					switch stat.key {
+					case readView:
+						cacheRing(r.Counts, stat.key.color(), compact)
+					case costView:
+						if !disabled {
+							sparkline(r, stat.key).Style(s.Height(32))
+						}
+					default:
+						sparkline(r, stat.key).Style(s.Height(26), s.When(compact, s.Height(21)))
+					}
+					if stat.detail != "" {
+						word(stat.detail, 11, s.Regular, muted).Style(num)
+					}
+				})
 			})
 		}
 	})
@@ -401,7 +435,7 @@ func (v *view) toolsTable(d *monitor.Snapshot, r usage.Report, f usage.Filter, c
 			}
 		})
 		tableHeader("工具", rates != nil, func() bool { return rates != nil && rates.Current().RequestSamples() > 0 })
-		for _, t := range usage.Tools {
+		for _, t := range toolsByUsage(r.ByTool) {
 			c, ok := r.ByTool[t]
 			src := d.Sources[t]
 			var speed *usage.Rate

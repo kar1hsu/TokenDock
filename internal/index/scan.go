@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,6 +27,12 @@ func groupingVersion(tool usage.Tool) int {
 }
 
 func parserVersion(tool usage.Tool, native bool) int {
+	if tool == usage.Codex {
+		return 7 // v6 plus per-response Fast tier
+	}
+	if tool == usage.Claude {
+		return 6 // v5 plus byte positions of explicit title records
+	}
 	if tool == usage.Gravity && !native {
 		return groupingVersion(tool)
 	}
@@ -37,6 +44,7 @@ const maxLine = 12 << 20
 type Progress struct {
 	Done, Total, Skipped, Changed int
 	Missing                       bool
+	TitlesChanged                 bool
 }
 
 type fileState struct {
@@ -75,6 +83,7 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 	if err != nil || !st.Enabled {
 		return p, err
 	}
+	gravityMetadata := st.GravityMetadata()
 	old, err := s.states(ctx, t)
 	if err != nil {
 		return p, err
@@ -101,12 +110,17 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 	}
 	if !found {
 		p.Missing = p.Skipped == 0
+		p.TitlesChanged = s.setTitles(t, nil)
 		return p, nil
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].info.ModTime().After(files[j].info.ModTime()) })
 	p.Total = len(files)
 	if notify != nil {
 		notify(p)
+	}
+	var claude map[string]string
+	if t == usage.Claude {
+		claude = make(map[string]string)
 	}
 	for _, item := range files {
 		if err := ctx.Err(); err != nil {
@@ -115,8 +129,8 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 		prev, exists := old[item.id]
 		delete(old, item.id)
 		changed, failed := false, false
-		if !exists || prev.version != parserVersion(t, st.NativeTiming) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
-			if err := s.readFile(ctx, item, prev, st.NativeTiming); err != nil {
+		if !exists || prev.version != parserVersion(t, gravityMetadata) || prev.size != item.info.Size() || prev.modified != item.info.ModTime().UnixNano() {
+			if err := s.readFile(ctx, item, &prev, gravityMetadata); err != nil {
 				if ctx.Err() != nil {
 					return p, ctx.Err()
 				}
@@ -127,7 +141,10 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 				prev.native = dbStamp{}
 			}
 		}
-		if st.NativeTiming && !failed {
+		if t == usage.Claude && !failed {
+			s.claudeTitle(item, prev.cursor, changed, claude)
+		}
+		if gravityMetadata && !failed {
 			updated, err := s.syncNative(ctx, item, prev.native)
 			if err != nil {
 				return p, err
@@ -159,14 +176,21 @@ func (s *Store) Scan(ctx context.Context, t usage.Tool, notify func(Progress)) (
 			return p, err
 		}
 	}
-	if t == usage.Gravity && st.ProjectLinks && st.Folder == "" && p.Skipped == 0 {
-		changed, err := s.syncProjects(ctx, files)
+	switch {
+	case t == usage.Claude:
+		p.TitlesChanged = s.setTitles(t, claude)
+	case t == usage.Codex && st.Folder == "":
+		p.TitlesChanged = s.syncCodexTitles(ctx)
+	case gravityMetadata && p.Skipped == 0:
+		titles := make(map[string]string)
+		changed, err := s.syncProjects(ctx, files, titles)
 		if err != nil {
 			return p, err
 		}
 		if changed && p.Changed == 0 {
 			p.Changed = 1
 		}
+		p.TitlesChanged = s.setTitles(t, titles)
 	}
 	if p.Skipped == 0 && (p.Changed != 0 || st.Updated == 0) {
 		_, err = s.db.ExecContext(ctx, "UPDATE sources SET updated=? WHERE tool=?", time.Now().Unix(), t)
@@ -191,12 +215,12 @@ func prefixSignature(f *os.File, size int64) (string, error) {
 }
 
 const putEvent = `INSERT INTO events
-(tool,file_id,event_id,turn_id,at,rank,legacy,model,project_id,project_name,input,output,cache_read,cache_write,reasoning,missing,partial)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+(tool,file_id,event_id,turn_id,at,rank,legacy,model,project_id,project_name,input,output,cache_read,cache_write,reasoning,missing,partial,fast)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(tool,file_id,event_id) DO UPDATE SET
  at=excluded.at,rank=excluded.rank,model=excluded.model,project_id=excluded.project_id,project_name=excluded.project_name,
  input=excluded.input,output=excluded.output,cache_read=excluded.cache_read,cache_write=excluded.cache_write,
- reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial
+ reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial,fast=excluded.fast
  WHERE (excluded.rank,excluded.at,excluded.output)>=(events.rank,events.at,events.output)`
 
 // Upgrade a clean single-thread rollout using its first header. Replaying
@@ -237,7 +261,7 @@ func (s *Store) upgradeMain(ctx context.Context, f *os.File, id string, prev fil
 
 const putTiming = `INSERT OR REPLACE INTO generation_times(tool,file_id,event_id,elapsed_ms,clock,first_ms) VALUES(?,?,?,?,?,?)`
 
-func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, nativeTiming bool) error {
+func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, nativeTiming bool) error {
 	root, err := os.OpenRoot(item.root.Path)
 	if err != nil {
 		return err
@@ -265,18 +289,28 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 	version := parserVersion(tool, nativeTiming)
 	unchanged := prev.size == size && prev.modified == item.info.ModTime().UnixNano() && prev.signature == sig
 	if tool == usage.Codex && plain && (prev.version == 3 || prev.version == 4) && unchanged {
-		if done, err := s.upgradeMain(ctx, f, item.id, prev); err != nil {
+		if done, err := s.upgradeMain(ctx, f, item.id, *prev); err != nil {
 			return err
 		} else if done {
 			prev.version = groupingVersion(tool)
 		}
 	}
 	clocksOnly := unchanged && prev.version == groupingVersion(tool) && prev.version < version
+	tierOnly := unchanged && tool == usage.Codex && prev.version == 6
+	titlesOnly := unchanged && tool == usage.Claude && prev.version == 5
 	resume := plain && prev.version == version && size > prev.size && prev.offset <= prev.size && prev.offset >= 0
 	parser := usage.Parser{Tool: item.root.Tool, Salt: s.salt, Cursor: usage.Cursor{Session: item.session}}
-	if resume {
+	var cursor fileCursor
+	if titlesOnly {
+		titlesOnly = json.Unmarshal([]byte(prev.cursor), &cursor.Cursor) == nil
+	} else if resume {
 		oldSig, err := prefixSignature(f, prev.size)
-		resume = err == nil && oldSig == prev.signature && json.Unmarshal([]byte(prev.cursor), &parser.Cursor) == nil
+		resume = err == nil && oldSig == prev.signature && json.Unmarshal([]byte(prev.cursor), &cursor) == nil
+	}
+	if resume || titlesOnly {
+		parser.Cursor = cursor.Cursor
+	} else {
+		cursor = fileCursor{}
 	}
 	var offset int64
 	var issues int
@@ -304,7 +338,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 			return err
 		}
 	}
-	if !resume && !clocksOnly {
+	if !resume && !clocksOnly && !titlesOnly && !tierOnly {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM files WHERE tool=? AND file_id=?", tool, item.id); err != nil {
 			return err
 		}
@@ -322,9 +356,29 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 		return err
 	}
 	defer group.Close()
+	var upgradeTier *sql.Stmt
+	if tool == usage.Codex && (tierOnly || clocksOnly) {
+		// Model and tier come from the same settings snapshot. Match the
+		// existing winner without replacing its counts, links or clocks.
+		upgradeTier, err = tx.PrepareContext(ctx, `UPDATE events SET fast=?1,model=COALESCE(NULLIF(?2,''),model)
+			WHERE tool='codex' AND file_id=?3 AND event_id=?4 AND rank=?5 AND at=?6
+			AND input=?7 AND output=?8 AND cache_read=?9 AND cache_write=?10
+			AND (fast<>?1 OR (?2<>'' AND model<>?2))`)
+		if err != nil {
+			return err
+		}
+		defer upgradeTier.Close()
+	}
 	var registered string
 	var notes Notes
-	n, err := readLines(ctx, stream, !plain, func(line []byte, oversized bool) error {
+	trackTitles := tool == usage.Claude && primaryClaudeFile(item) && singleLink(f, info)
+	n, err := readLines(ctx, stream, !plain, func(at int64, line []byte, oversized bool) error {
+		if trackTitles && !oversized && cursor.recordTitle(line, offset+at, parser.Cursor.Session, s.salt) {
+			return nil
+		}
+		if titlesOnly {
+			return nil
+		}
 		if oversized {
 			parser.Cursor.Window = nil
 			parser.Cursor.Item = nil
@@ -346,6 +400,15 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 			default:
 				issues++
 			}
+			return nil
+		}
+		if upgradeTier != nil && e != nil {
+			if _, err := upgradeTier.ExecContext(ctx, e.Fast, e.Model, item.id, e.ID, e.Rank, e.At,
+				e.Input, e.Output, e.Read, e.Write); err != nil {
+				return err
+			}
+		}
+		if tierOnly {
 			return nil
 		}
 		if clocksOnly {
@@ -381,7 +444,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 		}
 		if e != nil {
 			result, err := stmt.ExecContext(ctx, tool, item.id, e.ID, e.Turn, e.At, e.Rank, e.Legacy, e.Model, e.Project.ID, e.Project.Name,
-				e.Input, e.Output, e.Read, e.Write, e.Reason, e.Missing, e.Partial)
+				e.Input, e.Output, e.Read, e.Write, e.Reason, e.Missing, e.Partial, e.Fast)
 			if err != nil {
 				return err
 			}
@@ -405,7 +468,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 	if err != nil {
 		return err
 	}
-	if clocksOnly {
+	if clocksOnly || titlesOnly || tierOnly {
 		issues = prev.issues
 	} else if notes != (Notes{}) {
 		if _, err = tx.ExecContext(ctx, addNotes, tool, item.id, notes.ForkBases, notes.Resets, notes.NonUsage); err != nil {
@@ -416,7 +479,8 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 	if !plain {
 		offset = size
 	}
-	data, err := json.Marshal(parser.Cursor)
+	cursor.Cursor = parser.Cursor
+	data, err := json.Marshal(cursor)
 	if err != nil {
 		return err
 	}
@@ -435,13 +499,17 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev fileState, na
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	prev.cursor = string(data)
+	return nil
 }
 
 // A partial last line of a live file remains pending until the next append.
 // For oversized records the visitor receives a short prefix, never a
 // parseable record. Keep the same memory cap for inline binary data.
-func readLines(ctx context.Context, stream io.Reader, sealed bool, visit func(line []byte, oversized bool) error) (int64, error) {
+func readLines(ctx context.Context, stream io.Reader, sealed bool, visit func(at int64, line []byte, oversized bool) error) (int64, error) {
 	r := bufio.NewReaderSize(stream, 128<<10)
 	var offset, n int64
 	var scratch []byte
@@ -473,7 +541,7 @@ func readLines(ctx context.Context, stream io.Reader, sealed bool, visit func(li
 		if err == io.EOF && !sealed && (oversized || !json.Valid(line)) {
 			return offset, nil
 		}
-		if err := visit(line, oversized); err != nil {
+		if err := visit(offset, line, oversized); err != nil {
 			return offset, err
 		}
 		offset += n

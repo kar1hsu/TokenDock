@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kar1hsu/TokenDock/internal/index"
+	"github.com/kar1hsu/TokenDock/internal/pricefeed"
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
@@ -22,16 +23,19 @@ const (
 	Pause
 	Clear
 	Alias
-	EnableNativeTiming
-	DisableNativeTiming
-	EnableProjectLinks
-	DisableProjectLinks
+	SetPrice
+	ResetPrice
+	SyncPrices
+	EnablePriceAuto
+	DisablePriceAuto
 )
 
 type Command struct {
 	Action                   Action
 	Tool                     usage.Tool
 	Folder, ProjectID, Title string
+	Model                    string
+	Price                    usage.Prices
 }
 
 type Source struct {
@@ -40,14 +44,16 @@ type Source struct {
 	Busy, Failed bool
 }
 type Snapshot struct {
-	Activity *usage.Activity
-	Sources  map[usage.Tool]Source
-	Rows     []usage.Bucket
-	Recent   []usage.Sample
-	Aliases  []index.Alias
-	Time     time.Time
-	RateTime time.Time
-	Error    string
+	Prices      usage.PriceBook
+	PriceStatus PriceStatus
+	Activity    *usage.Activity
+	Sources     map[usage.Tool]Source
+	Rows        []usage.Bucket
+	Recent      []usage.Sample
+	Aliases     []index.Alias
+	Time        time.Time
+	RateTime    time.Time
+	Error       string
 }
 
 // Now advances calendar minutes even when the last scan saw no writes.
@@ -89,6 +95,7 @@ type Worker struct {
 
 	// Owned by Run.
 	state    Snapshot
+	download download
 	watches  map[string]context.CancelFunc
 	watching sync.WaitGroup
 }
@@ -96,6 +103,7 @@ type Worker struct {
 func New(db *index.Store, watch Watcher, publish func(*Snapshot)) *Worker {
 	return &Worker{
 		db: db, watch: watch, publish: publish,
+		download: download{fetch: pricefeed.Fetch},
 		commands: make(chan Command, 16), changes: make(chan struct{}, 1),
 		state:   Snapshot{Sources: map[usage.Tool]Source{}},
 		watches: map[string]context.CancelFunc{},
@@ -108,7 +116,7 @@ func (w *Worker) Submit(cmd Command) bool {
 	defer w.mu.Unlock()
 	select {
 	case w.commands <- cmd:
-		if cmd.Action != Refresh && w.cancel != nil {
+		if cmd.Action != Refresh && cmd.Action != SyncPrices && cmd.Action != EnablePriceAuto && cmd.Action != DisablePriceAuto && w.cancel != nil {
 			w.cancel()
 		}
 		return true
@@ -142,6 +150,7 @@ func (w *Worker) load(ctx context.Context) error {
 		return err
 	}
 	w.state.Rows, w.state.Aliases, w.state.Activity = reports.Rows, aliases, reports.Activity
+	w.state.Prices = reports.Prices
 	w.state.Recent, w.state.RateTime = reports.Recent, now
 	return nil
 }
@@ -149,6 +158,12 @@ func (w *Worker) load(ctx context.Context) error {
 func (w *Worker) configure(ctx context.Context, c Command) error {
 	var err error
 	w.state.Error = ""
+	if w.state.Time.IsZero() {
+		w.state.PriceStatus.PriceSync, err = w.db.PriceSync(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	switch c.Action {
 	case Enable:
 		err = w.db.Enable(ctx, c.Tool, c.Folder)
@@ -158,15 +173,10 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		err = w.db.Clear(ctx, c.Tool)
 	case Alias:
 		err = w.db.SetAlias(ctx, c.ProjectID, strings.TrimSpace(c.Title))
-	case EnableNativeTiming, DisableNativeTiming, EnableProjectLinks, DisableProjectLinks:
-		if c.Tool != usage.Gravity {
-			return index.ErrFolder
-		}
-		if c.Action == EnableProjectLinks || c.Action == DisableProjectLinks {
-			err = w.db.SetProjectLinks(ctx, c.Action == EnableProjectLinks)
-		} else {
-			err = w.db.SetNativeTiming(ctx, c.Action == EnableNativeTiming)
-		}
+	case SetPrice:
+		err = w.db.SetPrice(ctx, c.Model, &c.Price)
+	case ResetPrice:
+		err = w.db.SetPrice(ctx, c.Model, nil)
 	}
 	if err != nil {
 		return err
@@ -180,7 +190,7 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 	}
 	w.updateWatches(ctx)
 	if w.state.Time.IsZero() || c.Action != Refresh {
-		if c.Action == Pause || c.Action == Clear || c.Action == DisableNativeTiming || c.Action == DisableProjectLinks {
+		if c.Action == Pause || c.Action == Clear {
 			w.state.Recent = nil
 			w.state.Activity = nil
 		}
@@ -280,7 +290,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 			return
 		}
 		src.Progress, src.Busy, src.Failed = progress, false, err != nil
-		if progress.Changed > 0 {
+		if progress.Changed > 0 || progress.TitlesChanged {
 			dirty = true
 		}
 		if st, err := w.db.Status(ctx, tool); err == nil {
@@ -304,6 +314,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 
 func (w *Worker) Run(ctx context.Context) {
 	defer func() {
+		w.stopPrices()
 		for _, stop := range w.watches {
 			stop()
 		}
@@ -335,7 +346,18 @@ func (w *Worker) Run(ctx context.Context) {
 			case <-expiry:
 				w.tick(time.Now())
 				continue
+			case catalog := <-w.download.done:
+				w.finishPrices(ctx, catalog)
+				continue
 			case cmd = <-w.commands:
+				switch cmd.Action {
+				case SyncPrices:
+					w.startPrices(ctx)
+					continue
+				case EnablePriceAuto, DisablePriceAuto:
+					w.setAuto(ctx, cmd.Action == EnablePriceAuto)
+					continue
+				}
 			case <-w.changes:
 				manual = false
 			case <-ticker.C:
@@ -359,6 +381,13 @@ func (w *Worker) Run(ctx context.Context) {
 				continue
 			}
 			initial = false
+			if cmd.Action == SetPrice || cmd.Action == ResetPrice {
+				// Pricing changes only require the local index, never an extra log scan.
+				continue
+			}
+		}
+		if w.syncDue(time.Now()) {
+			w.startPrices(ctx)
 		}
 		w.scan(ctx, manual)
 	}

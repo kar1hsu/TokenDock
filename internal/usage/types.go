@@ -34,6 +34,14 @@ func (t Tool) Name() string {
 
 func (t Tool) Valid() bool { return t == Codex || t == Claude || t == Gravity }
 
+const AutoReviewModel = "codex-auto-review"
+
+// Only Codex's explicit approval model is excluded from pricing.
+// A parent thread, an unknown price or a similar name is not sufficient.
+func IsSystemReview(tool Tool, model string) bool {
+	return tool == Codex && (strings.EqualFold(model, AutoReviewModel) || strings.EqualFold(model, "openai/"+AutoReviewModel))
+}
+
 // Missing distinguishes optional fields a client omitted from measured zeros.
 type Missing uint8
 
@@ -79,6 +87,9 @@ type Record struct {
 	Project Project
 	Counts
 	Partial bool
+	Fast    bool
+	custom  *Prices
+	synced  *SyncedPrice
 }
 
 // A set of records with the same ID represents one response. A modern Codex
@@ -92,6 +103,7 @@ type Event struct {
 
 type Cursor struct {
 	Session, Turn, Model string
+	Fast                 bool   `json:",omitempty"`
 	RootSession          string `json:",omitempty"` // only for linked Codex background threads
 	HasOrigin            bool   `json:",omitempty"`
 	Project              Project
@@ -161,7 +173,7 @@ func modelName(s string) string {
 }
 
 func (p *Parser) event(at int64, id string, counts Counts) *Event {
-	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts}, ID: id, Turn: p.group()}
+	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts, Fast: p.Cursor.Fast}, ID: id, Turn: p.group()}
 }
 
 // Bucket groups historical usage by local hour. It never includes request
@@ -197,12 +209,24 @@ type Filter struct {
 
 type Report struct {
 	Totals
+	System    SystemUsage
 	Slots     []Totals
 	Recorded  []bool
 	ByTool    map[Tool]Totals
 	ByModel   map[string]Totals
 	ByProject map[Project]Totals
 	Partial   bool
+}
+
+// SystemUsage tracks the subset included in totals but excluded from cost and generation clocks.
+type SystemUsage struct {
+	Counts
+	Partial bool
+}
+
+func (s *SystemUsage) add(c Counts, partial bool) {
+	s.Counts = s.Counts.Plus(c)
+	s.Partial = s.Partial || partial
 }
 
 func (f Filter) Report(data []Bucket, now time.Time) Report {
@@ -228,6 +252,9 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 				continue
 			}
 			ix = b.Hour
+		}
+		if IsSystemReview(b.Tool, b.Model) {
+			r.System.add(b.Counts, b.Partial)
 		}
 		r.Recorded[ix] = true
 		r.Slots[ix] = r.Slots[ix].Plus(b.Totals)

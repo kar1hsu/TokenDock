@@ -27,10 +27,21 @@ func (v *view) activityPage() {
 				ui.Row().Style(row, s.NoShrink(true), s.Height(90), s.When(compact, s.Height(78))).Children(func() {
 					ui.Dynamic(func() {
 						x := c.selection.Get()
-						title := focusTitle(x, c.book.Get())
+						book := c.book.Get()
 						ui.Column().Style(equal, s.Gap(6)).Children(func() {
-							word(title, 21, s.Semibold, ink).Style(s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(title)
-							sub := selectionDetail(x, c.book.Get())
+							sub := selectionDetail(x, book)
+							if x.Session != nil && x.Session.Title != "" && (x.Scope == usage.Conversation || x.Answer != nil) {
+								// Keep the answer number visible even for long titles.
+								suffix := questionSuffix(x)
+								sub = focusProject(x.Session, book) + "   ·   " + sub
+								ui.Row().Style(row, s.Gap(0), s.Width(s.Fill)).Children(func() {
+									word(x.Session.Title, 21, s.Semibold, ink).Style(s.MinWidth(0), s.Shrink(1), s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(x.Session.Title)
+									word(suffix, 21, s.Semibold, ink).Style(s.NoShrink(true), s.LetterSpacing(-.5), s.When(compact, s.FontSize(18)))
+								})
+							} else {
+								title := focusTitle(x, book)
+								word(title, 21, s.Semibold, ink).Style(s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(title)
+							}
 							word(sub, 12, s.Regular, muted).Tooltip(sub)
 						})
 					})
@@ -74,6 +85,13 @@ func (v *view) activityPage() {
 	}, func() {
 		ui.Dynamic(func() {
 			if d := v.current(); d != nil {
+				if a := d.Activity; a != nil && a.Total.System.Total() > 0 {
+					ui.Column().Style(centered, s.Grow(1), s.Gap(10)).Children(func() {
+						word("暂无用户问答", 16, s.Semibold, ink)
+						word("仅有 Codex 自动审批记录，可在「模型」中查看用量。", 12, s.Regular, muted)
+					})
+					return
+				}
 				v.empty(d)
 			} else {
 				ui.Text("正在打开本地索引…").Style(caption)
@@ -182,6 +200,7 @@ func readings(m usage.Metrics, tray bool) {
 	} else if m.Partial {
 		total.badge = "部分"
 	}
+	total.hint += systemHint(m.System)
 	stats := []stat{gen, total}
 	if !tray {
 		fee := stat{"预估费用", costText(m.Cost), "", costHint(m.Cost), ""}
@@ -294,7 +313,7 @@ func detailsHeader(first string, hasRequests func() bool) {
 func metricCells(m usage.Metrics) {
 	vals := amountParts(m, short)
 	tips := amountParts(m, number)
-	hints := []string{genHint(m), totalText(m, number) + backgroundHint(m), tips[0], tips[2], costHint(m.Cost)}
+	hints := []string{genHint(m), totalText(m, number) + backgroundHint(m) + systemHint(m.System), tips[0], tips[2], costHint(m.Cost)}
 	total := totalText(m, number)
 	if len(total) > 10 {
 		total = totalText(m, short)
@@ -402,7 +421,7 @@ func (c *scopeView) toolList() {
 		if a == nil {
 			return
 		}
-		for _, t := range usage.Tools {
+		for _, t := range toolsByUsage(a.ByTool) {
 			m, ok := a.ByTool[t]
 			if !ok {
 				continue

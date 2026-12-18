@@ -234,12 +234,41 @@ func TestDashboardSizes(t *testing.T) {
 				t.Errorf("untracked %v", u)
 			}
 			snapshot(t, tc.name, tt.Image())
+			if tc.name == "models" {
+				tt.MoveTo(ui.Point{})
+				tt.SetScale(2)
+				tt.Frame()
+				total := today(v.live.Peek())
+				if !tt.HasText(number(total.Total())) {
+					t.Fatal("demo does not reconcile approval and user usage", tt.Texts())
+				}
+				snapshot(t, "system-usage", tt.Image())
+				tap(t, tt, "展开 "+usage.AutoReviewModel)
+			}
 			if tc.name == "trends" || tc.name == "overview" || tc.name == "projects" || tc.name == "history" {
 				tt.SetScale(2)
 				snapshot(t, tc.name+"@2x", tt.Image())
 			}
 		})
 	}
+}
+
+func TestClaudeSourceDistinguishesUsageFromIndexUpdate(t *testing.T) {
+	now := time.Date(2026, 12, 12, 17, 21, 0, 0, time.Local)
+	d := demo(now)
+	src := d.Sources[usage.Claude]
+	src.Files = 13
+	src.LastEvent = now.AddDate(0, 0, -9).UnixMilli()
+	d.Sources[usage.Claude] = src
+	v := newView()
+	v.apply(d)
+	v.navigate(sources)
+	tt := ui.NewTester(v.main, 880, 610)
+	if !tt.HasText("含 Claude CLI") || !tt.HasText("13 个日志文件   ·   最近用量 12/03 17:21   ·   索引更新 12/12 17:21") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Resize(880, 700)
+	snapshot(t, "claude-cli-source", tt.Image())
 }
 
 func TestSourceControlsAndProjectAlias(t *testing.T) {

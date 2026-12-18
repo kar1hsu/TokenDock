@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,70 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/monitor"
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
+
+func TestTrendReadingFitsAndTipsClearTitleBar(t *testing.T) {
+	for _, tc := range []struct {
+		width, height, scale float32
+		dark                 bool
+	}{
+		{880, 610, 1, true},
+		{974, 712, 2, false},
+		{975, 610, 1, false},
+		{1040, 712, 2, false},
+	} {
+		t.Run(fmt.Sprintf("%.0fx%.0f", tc.width, tc.height), func(t *testing.T) {
+			d := timedView(usage.StreamClock)
+			d.RateTime = d.Time.Add(2 * time.Minute)
+			item := &d.Recent[0]
+			item.Output, item.GenerationMS = 9877, 10000
+			item.Input = 123456789 - item.Output
+			d.Rows = []usage.Bucket{item.Bucket(d.Time)}
+			v := newView()
+			v.apply(d)
+			v.tabs[trends].liveMode.Set(inputView)
+			tt := ui.NewTesterWith(v.main, tc.width, tc.height, ui.TesterOptions{Dark: tc.dark})
+			tt.SetTitleBar(ui.TitleBar{Height: toolbarH, Left: 70, Bottom: 34, ControlsLeft: 18})
+			tt.SetScale(tc.scale)
+			tt.Frame()
+			box := func(label string) ui.Rect {
+				t.Helper()
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("missing %q in %v", label, tt.Texts())
+				}
+				return r
+			}
+			speed, value, unit := box("查看生成速度"), box("≈987.6"), box("tok/s")
+			// A clipped single-line label still reports its original text.
+			// Leave space after the complete reading, even at minimum width.
+			if value.X+value.W > unit.X || unit.X+unit.W >= speed.X+speed.W || speed.X+speed.W > box("查看今日总量").X {
+				t.Fatal("squeezed speed or unit", speed, value, unit)
+			}
+			if total, dates := box("tok"), box("时间范围"); total.X+total.W > dates.X {
+				t.Fatal("total overlaps date controls", total, dates)
+			}
+			for _, tip := range []struct{ label, title string }{
+				{"查看生成速度", "上次 16:40 · ≈987.6 tok/s"},
+				{"查看今日总量", "今日总量 · 123,456,789 tok"},
+			} {
+				anchor := box(tip.label)
+				if err := tt.Hover(tip.label); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(time.Second)
+				if title := box(tip.title); title.Y < anchor.Y+anchor.H || title.X < 0 || title.X+title.W > tc.width {
+					t.Fatal("tooltip must open below the reading", anchor, title)
+				}
+				tt.Key(0, ui.KeyEscape)
+				if tt.HasText(tip.title) {
+					t.Fatal("tooltip remained after Escape")
+				}
+			}
+			tap(t, tt, "查看生成速度")
+			box("生成速度趋势")
+		})
+	}
+}
 
 func TestSwitchLiveChartsAndFilter(t *testing.T) {
 	stamp := time.Date(2026, 12, 12, 17, 21, 45, 0, time.Local)

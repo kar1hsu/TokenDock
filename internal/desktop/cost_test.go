@@ -11,6 +11,17 @@ import (
 )
 
 func TestCostLabels(t *testing.T) {
+	for c, want := range map[usage.Estimate]string{
+		{Priced: 1, Input: 365_880_000_000}:                    "$365.88",
+		{Priced: 1, Input: 231_150_000_000_000, Partial: true}: "$231.15K*",
+		{Priced: 1, Input: 1}:                                  "<$0.0001",
+		{Excluded: 1}:                                          "不计价",
+		{Unpriced: 1}:                                          "未定价",
+	} {
+		if cardCost(c) != want {
+			t.Fatal(cardCost(c), want)
+		}
+	}
 	for value, want := range map[int64]string{0: "$0.00", 1: "<$0.0001", 99_999: "<$0.0001", 100_000: "$0.0001", 650_000: "$0.0007", 300_000_000: "$0.30", 352_600_000: "$0.3526", 999_999_999: "$1.00", 1_005_000_000: "$1.01", 1_000_020_000_000: "$1,000.02", math.MaxInt64: "$9,223,372,036.85"} {
 		if got := dollars(value); got != want {
 			t.Errorf("dollars(%d)=%s want %s", value, got, want)
@@ -69,10 +80,13 @@ func TestCostsStayInSelectedScope(t *testing.T) {
 			t.Fatalf("scope %d: missing %s", scope, cost)
 		}
 	}
-	// The demo splits background review work out of the foreground record.
+	// The demo splits ordinary subagent work out of the foreground record.
 	// Check the amount, not the number of individual events.
 	if x, y := d.Activity.Total.Cost, (usage.Filter{Days: usage.Month}).Report(d.Rows, at).Cost; x.NanoUSD() != y.NanoUSD() || x.Unpriced != 0 || y.Unpriced != 0 {
 		t.Fatalf("example dashboard totals disagree: %+v, %+v", x, y)
+	}
+	if x, y := d.Activity.Total.System, (usage.Filter{Days: usage.Month}).Report(d.Rows, at).System; x.Total() == 0 || x != y {
+		t.Fatalf("example approval subtotals disagree: %+v, %+v", x, y)
 	}
 }
 
@@ -114,5 +128,52 @@ func TestCoverageHintsDistinguishQuestionsFromUsageRecords(t *testing.T) {
 	}
 	if hint := costHint(usage.Estimate{Priced: 17, Unpriced: 5}); !strings.Contains(hint, "17 / 22 条用量记录已定价") || !strings.Contains(hint, "5 条未定价") {
 		t.Fatal(hint)
+	}
+}
+
+func TestCostCardMatchesTrend(t *testing.T) {
+	at := time.Date(2026, 12, 18, 17, 21, 45, 0, time.Local)
+	d := demo(at)
+	v := newView()
+	v.apply(d)
+	tt := ui.NewTester(v.main, 1040, 712)
+	tap(t, tt, "查看预估费用趋势")
+	if !tt.HasText("预估费用 · 今日累计") || !tt.HasText("返回速度") {
+		t.Fatal(tt.Texts())
+	}
+	verify := func(days usage.Interval, tool usage.Tool) {
+		t.Helper()
+		report := usage.Filter{Days: days, Tool: tool}.Report(d.Rows, at)
+		var n int64
+		for _, slot := range report.Slots {
+			n += costView.value(slot)
+		}
+		if n != report.Cost.NanoUSD() || !tt.HasText(costText(report.Cost)) {
+			t.Fatal("cost mismatch", report.Cost, tt.Texts())
+		}
+	}
+	verify(usage.Today, "")
+	tt.MoveTo(ui.Point{})
+	snapshot(t, "cost-trend", tt.Image())
+	tap(t, tt, "查看 Codex")
+	verify(usage.Today, usage.Codex)
+	clicks(t, tt, "返回速度", "查看 Codex", "近 7 天", "查看预估费用趋势")
+	verify(usage.Week, "")
+	if !tt.HasText("返回总量") || !tt.HasText("预估费用趋势") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Resize(880, 610)
+	tt.MoveTo(ui.Point{})
+	snapshot(t, "cost-history", tt.Image())
+	next := *d
+	next.Rows = []usage.Bucket{usage.Record{Tool: usage.Codex, Model: "not-priced", Counts: usage.Counts{Input: 2}}.Bucket(at)}
+	v.apply(&next)
+	tt.Frame()
+	if !tt.HasText("缺少可用的模型价格") || tt.HasText("$0.00") {
+		t.Fatal(tt.Texts())
+	}
+	tap(t, tt, "返回总量")
+	if costView.axis(1_000_000) != "$0.001" || costView.axis(25e9) != "$25" || costView.axis(2e12) != "$2K" {
+		t.Fatal("cost axis units")
 	}
 }

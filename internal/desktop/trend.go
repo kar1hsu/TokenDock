@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -18,9 +19,10 @@ const (
 	inputView
 	outputView
 	readView
+	costView
 )
 
-func (m measure) value(c usage.Counts) int64 {
+func (m measure) value(c usage.Totals) int64 {
 	switch m {
 	case inputView:
 		return c.Input
@@ -28,14 +30,16 @@ func (m measure) value(c usage.Counts) int64 {
 		return c.Output
 	case readView:
 		return c.Read
+	case costView:
+		return c.Cost.NanoUSD()
 	}
 	return c.Total()
 }
 func (m measure) title() string {
-	return [...]string{"Token 总量", "输入 Token", "输出 Token", "缓存读取"}[m]
+	return [...]string{"Token 总量", "输入 Token", "输出 Token", "缓存读取", "预估费用"}[m]
 }
 func (m measure) color() s.Color {
-	return [...]s.Color{flame, pair("#4A78DD", "#82A8FF"), pair("#9463D9", "#B697FF"), pair("#119C81", "#4FD1AB")}[m]
+	return [...]s.Color{flame, pair("#4A78DD", "#82A8FF"), pair("#9463D9", "#B697FF"), pair("#119C81", "#4FD1AB"), pair("#DA9226", "#F7B84B")}[m]
 }
 
 func chartLabel(day usage.Interval, t time.Time, i, n int) string {
@@ -103,7 +107,7 @@ func guide(p *ui.Painter, x1, y1, x2, y2 float32, c s.Color) {
 	p.StrokePath(&path, 1, c)
 }
 
-func chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Totals, known bool) {
+func (m measure) chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Totals, known bool) {
 	w, h := float32(213), float32(142)
 	if !known {
 		w, h = 146, 60
@@ -121,21 +125,55 @@ func chartTip(p *ui.Painter, b ui.Rect, x, y float32, when string, c usage.Total
 		drawLabel(p, "暂无可核算记录", box.X+13, box.Y+40, 0, 12, s.Regular, muted)
 		return
 	}
-	for i, item := range []struct{ label, value string }{
+	type pair struct{ label, value string }
+	items := [5]pair{
 		{"Token 总量", number(c.Total())}, {"输入", number(c.Input)}, {"输出", number(c.Output)}, {"缓存读取", breakdown(c.Read, c.Missing&usage.NoRead != 0, number)}, {"预估费用", costText(c.Cost)},
-	} {
+	}
+	if m == costView {
+		if c.Cost.Priced > 0 && !c.Cost.Overflow {
+			items = [5]pair{
+				{"预估费用", costText(c.Cost)}, {"普通输入", dollars(c.Cost.Input)}, {"输出", dollars(c.Cost.Output)}, {"缓存读取", dollars(c.Cost.Read)}, {"缓存写入", dollars(c.Cost.Write)},
+			}
+		} else {
+			items[0], items[4] = items[4], items[0]
+			items[0].value = cardCost(c.Cost)
+		}
+	}
+	for i, item := range items {
 		yy := box.Y + 42 + float32(i)*21
 		drawLabel(p, item.label, box.X+13, yy, 0, 12, s.Regular, muted)
 		drawLabel(p, item.value, box.X+w-13, yy, 1, 12, s.Semibold, ink)
 	}
 }
 
+// A filter can change while the cost chart is open. Keep the selected
+// metric, but never present an entirely unpriced period as a free one.
+func (m measure) noPrice(c usage.Estimate) bool {
+	if m != costView || (c.Priced > 0 && !c.Overflow) {
+		return false
+	}
+	ui.Column().Style(grow, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(costHint(c)).Style(caption)
+	})
+	return true
+}
+
 func trend(r usage.Report, day usage.Interval, t time.Time, m measure) {
+	if m.noPrice(r.Cost) {
+		return
+	}
 	n := len(r.Slots)
 	values := make([]float64, n)
 	labels := make([]string, n)
+	known := r.Recorded
+	if m == costView {
+		known = make([]bool, n)
+		for i, slot := range r.Slots {
+			known[i] = slot.Cost.Priced > 0 && !slot.Cost.Overflow
+		}
+	}
 	for i, c := range r.Slots {
-		values[i] = float64(m.value(c.Counts))
+		values[i] = float64(m.value(c))
 		if day == usage.Week || i == n-1 || day == usage.Month && i%5 == 0 || day == usage.Today && i%4 == 0 {
 			labels[i] = chartLabel(day, t, i, n)
 		}
@@ -144,9 +182,24 @@ func trend(r usage.Report, day usage.Interval, t time.Time, m measure) {
 	if day == usage.Today {
 		kind = usageBars
 	}
-	plot(m.title()+"趋势", values, r.Recorded, labels, m.color(), kind, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
-		chartTip(p, b, pt.X, pt.Y, chartLabel(day, t, i, n), r.Slots[i], r.Recorded[i])
+	plot(m.title()+"趋势", values, known, labels, m.color(), kind, m.axis, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+		m.chartTip(p, b, pt.X, pt.Y, chartLabel(day, t, i, n), r.Slots[i], r.Recorded[i])
 	})
+}
+
+// Keep the data in nanodollars through aggregation and scaling. Formatting
+// the tick at the end also keeps sub-cent charts legible.
+func (m measure) axis(x float64) string {
+	if m != costView {
+		return axisValue(x)
+	}
+	if x >= 1e12 {
+		return "$" + short(int64(math.Round(x/1e9)))
+	}
+	if x > 0 && x < 1e5 {
+		return "$" + strconv.FormatFloat(x/1e9, 'g', 2, 64)
+	}
+	return "$" + strconv.FormatFloat(math.Round(x)/1e9, 'f', -1, 64)
 }
 
 func axisValue(x float64) string {
@@ -193,7 +246,7 @@ func connectGaps(points []ui.Point, known []bool) {
 	}
 }
 
-func plot(name string, values []float64, known []bool, labels []string, col s.Color, kind plotKind, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
+func plot(name string, values []float64, known []bool, labels []string, col s.Color, kind plotKind, axisLabel func(float64) string, tooltip func(*ui.Painter, ui.Rect, ui.Point, int)) {
 	n := len(values)
 	var largest float64
 	for _, value := range values {
@@ -202,7 +255,11 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 	scale := chart.NewLinear(0, max(1, largest)).Nice(4)
 	ticks := scale.Ticks(4)
 	active := -1
-	const left, right = 46, 20
+	left := float32(46)
+	for _, tick := range ticks {
+		left = max(left, 12+float32(len(axisLabel(tick.Value)))*7)
+	}
+	const right = 20
 	el := ui.Box().Style(s.Grow(1), s.MinHeight(138), s.MinWidth(0)).Label(name)
 	selectPoint := func(i int) {
 		if i != active {
@@ -264,7 +321,7 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 			} else {
 				guide(p, x0, yy, x0+w, yy, faint)
 			}
-			drawLabel(p, axisValue(tick.Value), x0-12, yy, 1, 11, s.Regular, axis)
+			drawLabel(p, axisLabel(tick.Value), x0-12, yy, 1, 11, s.Regular, axis)
 		}
 		last := -1
 		points := make([]ui.Point, n)
@@ -335,6 +392,9 @@ func plot(name string, values []float64, known []bool, labels []string, col s.Co
 // The right edge is always the recorded total. Stop at the current hour
 // instead of extrapolating through future hours or creating a new ledger.
 func cumulativeTrend(r usage.Report, now time.Time, m measure) {
+	if m.noPrice(r.Cost) {
+		return
+	}
 	n := now.Hour() + 2
 	slots := make([]usage.Totals, n)
 	known := make([]bool, n)
@@ -347,7 +407,7 @@ func cumulativeTrend(r usage.Report, now time.Time, m measure) {
 			slots[i] = r.Totals
 			known[i] = len(r.ByTool) > 0
 		}
-		values[i] = float64(m.value(slots[i].Counts))
+		values[i] = float64(m.value(slots[i]))
 	}
 	step := (n + 3) / 4
 	for i := 0; i < n-1; i += step {
@@ -356,11 +416,11 @@ func cumulativeTrend(r usage.Report, now time.Time, m measure) {
 		}
 	}
 	labels[n-1] = "现在"
-	plot(m.title()+"趋势", values, known, labels, m.color(), cumulativeLine, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
+	plot(m.title()+"趋势", values, known, labels, m.color(), cumulativeLine, m.axis, func(p *ui.Painter, b ui.Rect, pt ui.Point, i int) {
 		until := fmt.Sprintf("截至 %02d:00", i)
 		if i == n-1 {
 			until = "截至 " + now.Format("15:04")
 		}
-		chartTip(p, b, pt.X, pt.Y, until, slots[i], known[i])
+		m.chartTip(p, b, pt.X, pt.Y, until, slots[i], known[i])
 	})
 }

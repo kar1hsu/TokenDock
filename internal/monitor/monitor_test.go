@@ -13,7 +13,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-func TestDefaultMetadataOptionsRemainIndependent(t *testing.T) {
+func TestGravityMetadataFollowsSource(t *testing.T) {
 	ctx := t.Context()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -29,36 +29,20 @@ func TestDefaultMetadataOptionsRemainIndependent(t *testing.T) {
 		return New(db, nil, func(s *Snapshot) { latest = s })
 	}
 	w := newWorker(db)
-	run := func(action Action, enabled, native bool) {
+	run := func(action Action, enabled, metadata bool) {
 		t.Helper()
 		if err := w.configure(ctx, Command{Tool: usage.Gravity, Action: action}); err != nil {
 			t.Fatal(err)
 		}
 		source := latest.Sources[usage.Gravity]
-		if source.Enabled != enabled || source.NativeTiming != native {
+		if source.Enabled != enabled || source.GravityMetadata() != metadata {
 			t.Fatal(action, source.Status)
 		}
 	}
 	run(Enable, true, true)
-	if !latest.Sources[usage.Gravity].ProjectLinks {
-		t.Fatal("default source missing workspace links")
-	}
-	run(DisableProjectLinks, true, true)
-	run(DisableNativeTiming, true, false)
-	if err := w.configure(ctx, Command{Tool: usage.Claude, Action: EnableNativeTiming}); err != index.ErrFolder {
-		t.Fatal("unrelated tool granted native access", err)
-	}
 	initial := latest
-	run(EnableNativeTiming, true, true)
-	if latest.Sources[usage.Gravity].ProjectLinks {
-		t.Fatal("timing grant expanded scope")
-	}
-	if err := w.configure(ctx, Command{Tool: usage.Codex, Action: EnableProjectLinks}); err != index.ErrFolder {
-		t.Fatal("unrelated tool enabled workspace access")
-	}
-	run(EnableProjectLinks, true, true)
 	run(Pause, false, true)
-	if initial.Sources[usage.Gravity].NativeTiming || len(db.Roots(latest.Sources[usage.Gravity].Status)) != 0 {
+	if !initial.Sources[usage.Gravity].Enabled || len(db.Roots(latest.Sources[usage.Gravity].Status)) != 0 {
 		t.Fatal("mutated prior snapshot or exposed paused source")
 	}
 	if err := db.Close(); err != nil {
@@ -71,20 +55,7 @@ func TestDefaultMetadataOptionsRemainIndependent(t *testing.T) {
 	defer db.Close()
 	w = newWorker(db)
 	run(Refresh, false, true)
-	if !latest.Sources[usage.Gravity].ProjectLinks {
-		t.Fatal("lost explicit workspace grant")
-	}
-	run(DisableNativeTiming, false, false)
-	if !latest.Sources[usage.Gravity].ProjectLinks {
-		t.Fatal("unrelated grant revoked")
-	}
-	run(DisableProjectLinks, false, false)
-	run(Enable, true, false)
-	if latest.Sources[usage.Gravity].ProjectLinks {
-		t.Fatal("revocation lost")
-	}
-	run(EnableProjectLinks, true, false)
-	run(EnableNativeTiming, true, true)
+	run(Enable, true, true)
 	run(Clear, false, false)
 	if latest.HasSources() {
 		t.Fatal("grant survived clear")
@@ -190,9 +161,21 @@ func TestWorkerLifecycle(t *testing.T) {
 	if listener.path != filepath.Dir(folder) {
 		t.Fatal("incorrect watch root")
 	}
+	// Saving a price updates even a previously unpriced model without
+	// a filesystem change. Confirm that the old snapshot stays immutable.
+	rates := usage.Prices{Input: 1000, Output: 5000}
+	w.Submit(Command{Action: SetPrice, Model: "demo", Price: rates})
+	priced := next(func(s *Snapshot) bool { return s.Prices.Manual["demo"] == rates })
+	if total(priced) != 4 || priced.Activity.Total.Cost.NanoUSD() != 16000 || priced.Rows[0].Cost != priced.Activity.Total.Cost || first.Rows[0].Cost.Unpriced != 1 {
+		t.Fatal("pricing did not refresh both views")
+	}
 	write(12)
 	listener.notify()
-	next(func(s *Snapshot) bool { return total(s) == 15 })
+	next(func(s *Snapshot) bool { return total(s) == 15 && s.Rows[0].Cost.NanoUSD() == 27000 })
+	w.Submit(Command{Action: ResetPrice, Model: "demo"})
+	next(func(s *Snapshot) bool {
+		return len(s.Prices.Manual) == 0 && total(s) == 15 && s.Rows[0].Cost.Unpriced == 1
+	})
 	if total(first) != 4 || first.Recent[0].Total() != 4 {
 		t.Fatal("previous results mutated")
 	}

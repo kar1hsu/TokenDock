@@ -171,6 +171,13 @@ func backgroundHint(m usage.Metrics) string {
 	return "\n其中后台任务 " + number(m.BackgroundTokens) + " tokens，已计入总量。后台耗时不参与测速。"
 }
 
+func systemHint(c usage.SystemUsage) string {
+	if c.Total() == 0 {
+		return ""
+	}
+	return "\n其中 Codex 自动审批 " + breakdown(c.Total(), c.Partial, number) + " tok，已计入总量，不计价。"
+}
+
 func genHint(m usage.Metrics) string {
 	hint := clockHint(m.Rate)
 	if m.Questions > 1 {
@@ -186,8 +193,15 @@ func focusTitle(x usage.Selection, book *usage.Activity) string {
 	if x.Session == nil {
 		return "等待回答"
 	}
-	title := sessionTitle(x.Session)
-	home := x.Session.Home
+	if x.Scope != usage.Conversation && x.Answer == nil {
+		return "缺少问答标识"
+	}
+	return focusProject(x.Session, book) + questionSuffix(x)
+}
+
+func focusProject(session *usage.Session, book *usage.Activity) string {
+	title := sessionTitle(session)
+	home := session.Home
 	if book != nil && home.ID != "unknown" {
 		for i := range book.Sessions {
 			other := book.Sessions[i].Home
@@ -197,13 +211,14 @@ func focusTitle(x usage.Selection, book *usage.Activity) string {
 			}
 		}
 	}
+	return title
+}
+
+func questionSuffix(x usage.Selection) string {
 	if x.Scope == usage.Conversation {
-		return fmt.Sprintf("%s · %d 次问答", title, x.Session.Questions)
+		return fmt.Sprintf(" · %d 次问答", x.Session.Questions)
 	}
-	if x.Answer == nil {
-		return "缺少问答标识"
-	}
-	return fmt.Sprintf("%s · 第 %d 问", title, x.Number)
+	return fmt.Sprintf(" · 第 %d 问", x.Number)
 }
 
 // Example activity uses the same fictional token counts as the trend page.
@@ -240,14 +255,13 @@ func exampleActivity(d *monitor.Snapshot) *usage.Activity {
 			clock.Duration = ms
 			clock.End = r.At
 		}
-		if r.Tool == usage.Codex && r.MessageTokens == 0 {
-			// Split out a review already included in the demo's recorded
-			// spend, keeping the trend and activity totals identical.
-			review := r
-			review.Counts = usage.Counts{Input: r.Input / 10, Output: r.Output / 10}
-			r.Input -= review.Input
-			r.Output -= review.Output
-			b.Add("review-"+r.Project.ID, usage.Boundary{Turn: "review-" + clock.Turn, RootSession: r.Project.ID, RootTurn: clock.Turn}, review)
+		if r.Tool == usage.Codex && r.MessageTokens == 0 && !usage.IsSystemReview(r.Tool, r.Model) {
+			// Ordinary subagent work is part of the user's recorded spend.
+			child := r
+			child.Counts = usage.Counts{Input: r.Input / 10, Output: r.Output / 10}
+			r.Input -= child.Input
+			r.Output -= child.Output
+			b.Add("child-"+r.Project.ID, usage.Boundary{Turn: "child-" + clock.Turn, RootSession: r.Project.ID, RootTurn: clock.Turn}, child)
 		}
 		b.Add(r.Project.ID, clock, r)
 	}

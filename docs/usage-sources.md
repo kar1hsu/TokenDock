@@ -1,6 +1,6 @@
 # TokenDock 本地数据来源与统计口径
 
-本页记录 [TokenDock](../README.md) 0.4.1 的本地采集规则。列出的目录供用户选择，格式依据公开资料和本地元数据核对，用合成数据验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
+本页记录 [TokenDock](../README.md) 开发分支的本地采集规则。列出的目录供用户选择，格式依据公开资料和本地元数据核对，用合成数据验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
 
 ## 统一统计口径
 
@@ -9,7 +9,7 @@
 | 来源 | 用户可授权的本地范围 | 计入依据 |
 | --- | --- | --- |
 | Codex 桌面端、CLI | `~/.codex/sessions/` 与 `~/.codex/archived_sessions/` 下的会话 `.jsonl`、`.jsonl.zst` | 优先使用逐响应的 `token_usage_record`，旧版本按可确认的累计差值处理 |
-| Claude Code | `~/.claude/projects/` 下的会话和子代理 `.jsonl` | 有效的 `assistant` 消息及其最终 `message.usage` |
+| Claude Code（含 CLI） | `~/.claude/projects/` 下的会话和子代理 `.jsonl` | 有效的 `assistant` 消息及其最终 `message.usage` |
 | Google Antigravity App、IDE、CLI | `~/.gemini/` 下分别为 `antigravity`、`antigravity-ide`、`antigravity-cli`，默认来源包含会话日志、项目关联和原生计时。自选目录只读日志 | 有明确用量、格式已经核实的模型步骤，按客户端标注覆盖情况 |
 
 ## 会话与问答
@@ -24,21 +24,33 @@
 
 无法取得会话标识时，Codex 和 Claude Code 使用日志文件名的本机加盐摘要作备用标识。缺少可靠问答边界的记录只计入会话和全局合计，页面单列未归属数量。逐问对比每组最多 8 问，切换组别只改变图中显示的问答。清除来源会移除相关会话和问答，解除对它们的固定选择。
 
+### 会话标题
+
+标题只用于总览显示。标题相同的会话仍按各自的标识分别统计。标题缺失或无法核对时显示工具名。标题不写入 TokenDock 索引，也不参与项目归组、问答划分、速度或费用计算。
+
+| 来源 | 允许用于命名的字段 |
+| --- | --- |
+| Codex | 默认目录下按会话 ID 匹配 `session_index.jsonl` 中最后一条 `thread_name`。缺少时尝试只读查询 `state_5.sqlite` 的 `threads.title`。自选目录不访问这两个文件。 |
+| Claude Code（含 CLI） | 只识别主会话日志里 `custom-title` 记录的 `customTitle` 和 `ai-title` 记录的 `aiTitle`。优先使用最近的手动标题，再用自动标题。增量游标只记录标题所在的字节位置和长度，重启后定位并重新核对记录。 |
+| Antigravity | 使用默认目录时，在当前客户端内按已匹配的会话读取 `conversation_summaries.title`。自选目录不读取标题。 |
+
+提取标题时跳过消息正文、摘要和预览。工具提供的标题本身仍可能包含提问中的文字。程序只在本机使用标题，来源暂停或清除后移除对应的内存缓存。
+
 ### 项目与会话
 
 总览按**项目 → 会话 → 问答（模型）**浏览。参考 [CC Switch 的项目分组](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src/components/sessions/utils.ts#L218-L281)，同一工作目录下的不同工具可以放在一组。项目和组内会话都按最近活动排序，「未归属项目」排在最后。相同文件夹名、不同目录仍分组展示。Windows 盘符路径忽略大小写和分隔符差异。已有项目别名也用于导航。
 
 - [Codex](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src-tauri/src/session_manager/providers/codex.rs#L2049-L2066) 使用主线程首个有效 `session_meta.payload.cwd`。形如 `Documents/Codex/YYYY-MM-DD/<目录>` 的独立聊天，按各自的 `Documents/Codex` 归入「Codex 聊天」。
 - [Claude Code](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src-tauri/src/session_manager/providers/claude.rs#L285-L292) 使用用户输入或助手用量记录里的首个有效 `cwd`。只有明确的 `relocated` 事件更改归属，以最后一条有效的 `relocatedCwd` 为准。
-- Antigravity 优先使用 transcript 中用户输入和可核算模型步骤的 `cwd`。开启「关联项目」后，可用同一会话唯一的本机工作区补齐空缺。缺少可靠的目录时保留在「未归属项目」。
+- Antigravity 优先使用 transcript 中用户输入和可核算模型步骤的 `cwd`。默认来源可用同一会话唯一的本机工作区补齐空缺。缺少可靠的目录时保留在「未归属项目」。
 - 缺少会话目录时，回退到最早一条带项目的前台记录。项目只决定会话在左侧的位置。会话内切换目录或模型不拆分问答，右侧每问列出实际记录的前台模型。项目统计仍按各条用量自身的工作目录汇总。
 - 同一项目、同一工具、同一分钟内有多个会话时，列表显示本机短编号。短编号来自加盐摘要，不参与归组。
 
 ### Antigravity 项目关联
 
-- 启用默认来源时，「关联项目」和「原生计时」默认开启，可在[来源页](images/native-enabled.png)独立切换。用户指定单个 `brain` 目录时只读取该文件夹下的会话日志。暂停来源会停止两项读取。
-- [关联逻辑](../internal/index/gravity_projects.go)只查询本客户端已经收录用量的会话。按 `conversation_id` 在 `brain` 同级的 `conversation_summaries.db` 中匹配 `workspace_uris` 和可选的 `parent_conversation_id`。不查询标题、摘要或对话内容。只有唯一、有效的本机文件 URI 能用于补全项目。多个工作区、远端地址、重复键或与日志冲突的目录不会用于归组。
-- 同一个完整目录下的不同工具共用项目标识。不同目录即使名称相同、属于同一个客户端项目，也会分组并显示本机短码。用户可在「项目 → 项目别名」把两个目录设置为同名，合并统计。关闭关联会移除派生关系，重新开启后可复用别名。
+- 启用默认来源后自动关联项目并匹配原生计时，[来源页](images/native-enabled.png)显示关联数量和计时覆盖情况。用户指定单个 `brain` 目录时只读取该文件夹下的会话日志。暂停来源会停止两项读取。
+- [关联逻辑](../internal/index/gravity_projects.go)只查询本客户端已经收录用量的会话。按 `conversation_id` 在 `brain` 同级的 `conversation_summaries.db` 中匹配 `workspace_uris` 和可选的 `parent_conversation_id`。存在标题字段时同时读取该字段，跳过摘要和对话内容。只有唯一、有效的本机文件 URI 能用于补全项目。多个工作区、远端地址、重复键或与日志冲突的目录不会用于归组。
+- 同一个完整目录下的不同工具共用项目标识。不同目录即使名称相同、属于同一个客户端项目，也会分组并显示本机短码。用户可在「项目 → 项目别名」把两个目录设置为同名，合并统计。
 - 有独立提问的会话保留单独入口。没有提问的子任务只有在同一客户端、同一目录内能沿明确的父子关系找到主会话时才合并。父记录不存在、关联成环或层级超过 32 层时保留单独入口。缺少主问答标识的子任务只贡献会话用量和费用，不参与前台测速，不按时间猜测所属问答。
 - [回归示例](../internal/index/gravity_projects_test.go)中，同一目录有 3 个 Codex 会话、2 个 Antigravity 主会话和 5 个子任务，总览列出 5 个会话。关联前后的总用量和预估费用一致。源记录未发生变化时，补齐或撤销工作区也能更新显示。
 - 项目索引使用[只读文件系统](../internal/index/gravity_native.go)打开。存在稳定的 [SQLite WAL](https://www.sqlite.org/wal.html#read_only_databases) 时，允许一并读取最多 64 MiB 的写前日志，仅使用已提交的数据。读取前后校验文件身份、大小和修改时间，不创建共享内存文件。遇到写入冲突或不支持的结构会保留上次成功结果，等待下次扫描。
@@ -48,8 +60,11 @@
 [Codex 线程元数据](https://github.com/openai/codex/blob/main/codex-rs/thread-store/src/types.rs)区分线程、共享会话和父线程。TokenDock 保留每个线程的独立去重标识和累计基线，在展示时按以下规则归组。
 
 - 优先根据 `parent_thread_id`、旧版 `source.subagent.thread_spawn.parent_thread_id` 或明确的后台线程类型识别子任务。使用共享的 `session_id` 定位主会话，缺失时采用已知父线程。独立分叉的 `forked_from_id`、同名项目或相近时间都不会单独触发合并。
-- 按 `root_turn_id` 查找主问答。多次审批只增加对应问答的输入和输出，用户仍只提了一问。总览和托盘的「其中后台」是总量的子集。费用逐条计算并归入对应问答，生成速度只使用前台回复的计时。晚到的后台记录不会改变主问答的模型和排序。
-- 无法确认主问答、关联冲突或主记录尚未到达时，后台用量只计入会话和全局。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+- 按 `root_turn_id` 查找主问答。普通子任务增加对应问答的用量和费用，用户仍只提了一问。总览和托盘的「其中后台」是用户总量的子集。生成速度只使用前台回复的计时。晚到的后台记录不会改变主问答的模型和排序。
+- 仅将 Codex 来源中明确标记为 [`codex-auto-review`](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/model-provider/src/provider.rs#L98-L100) 的响应识别为自动审批。忽略大小写，兼容 `openai/` 前缀。审批计入总量、缓存命中率和模型、项目排名，可按模型筛选并展开趋势。审批不参与定价覆盖率和费用估算，不产生独立问题或生成速度样本。
+- 主问答未确认时，普通子任务暂时只归入会话和全局。系统审批只关联已存在的会话，找不到所属会话时计入全局、工具和日期报表的总量。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+
+[OpenAI 的说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)明确了使用 ChatGPT 账号登录时自动审批免费且不占套餐额度。TokenDock 不读取登录状态，分类只依据来源和明确的模型标识。[Claude Code 的审批](https://code.claude.com/docs/en/permission-modes)可以使用普通模型，企业版和 API 等场景的分类请求会计入用量。[Antigravity 的 Auto 模式](https://antigravity.google/docs/permissions/)也能自动评估命令。对这两种来源保留已有的可核算记录，不按模型名或后台身份推断费用减免。
 
 ## 速度口径
 
@@ -104,13 +119,15 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 
 1. 仅为 `source=MODEL` 且 `status=DONE` 的 `PLANNER_RESPONSE` 查询对应的 `steps.metadata`。核对步骤序号、创建时间、输入和输出，以及日志已有的缓存读取量。
 2. 参考 [CC Switch 对原生时长字段的说明](https://github.com/farion1231/cc-switch/blob/f89bd58e65d6d42c701d3aba29a3ffb59cd4ac61/src-tauri/src/services/session_usage_agy/native_models.rs#L51-L75)，沿生成引用提取 `gen_metadata.data` 中的首字等待和流式时长。流式时长从首个 Token 到达后开始，按 `(输出量 − 1) ÷ 流式秒数` 估算。输出量和费用始终取自已去重的会话日志。
-3. 无法匹配、时长异常或格式未知的步骤只保留已确认的用量。若文件正在写入，保留上次可用的计时并等待后续核对。数据库晚到或变化时只更新计时。关闭计时会删除关联序号、同步进度和该来源的计时数据。
+3. 无法匹配、时长异常或格式未知的步骤只保留已确认的用量。若文件正在写入，保留上次可用的计时并等待后续核对。数据库晚到或变化时只更新计时。清除来源会删除关联序号、同步进度和该来源的计时数据。
 
 **样本筛选**　新增的 Codex 片段、Claude 思考块和 Antigravity 流式计时要求输出至少 2 个 Token、生成时长在 100 毫秒至 1 小时之间，且按输出量计算不超过 1,500 tok/s。这是 TokenDock 用来过滤极短写入与异常样本的规则。各客户端对输出和推理的定义不同，比较速度时应尽量使用同一工具和模型。
 
 ### 独立的时间趋势
 
-「趋势」中的实时图按事件时间归入本地钟表分钟。例如 17:21 的点从 17:21:00 开始，到 17:22:00 前结束。显示本分钟和前 14 分钟。实时趋势右侧显示今日的 Token 总量，点击可按小时查看从本地零点到当前时刻的累计曲线。以消息完成时间归属对应的生成速度点，分钟内优先使用独立的回复计时。生成与用量可能落在不同分钟，按问查看时仍属同一问。
+「趋势」中的实时图按事件时间归入本地钟表分钟。例如 17:21 的点从 17:21:00 开始，到 17:22:00 前结束。显示本分钟和前 14 分钟。实时趋势右侧显示今日的 Token 总量，点击可按小时查看从本地零点到当前时刻的累计曲线。
+
+Codex 的独立消息计时按消息完成时间归入速度图。Antigravity 的计时跟随步骤日志的 `created_at`（缺少时用 `timestamp`）。例如 17:21 创建的步骤在 17:22 才写完并匹配上计时，速度会补到 17:21。应用监听会话日志的变化。若只有原生计时库晚到，下一次文件变动触发的扫描、每分钟的定期核对或手动刷新都会重试。生成与用量可能落在不同分钟，按问查看时仍属同一问。
 
 - 普通刷新不会移动整分钟的分界。当前点会继续累计，迟到或修正的日志会更新对应的历史点。整分钟到来时，应用只移动内存中的趋势窗口。
 - 来源可用时，没有消耗和计时回复的分钟在生成速度图上回到零线。连续空闲时沿零线延伸到本分钟。这个显示值不计入任何生成速度平均值。若已有计时回复但今天还没有用量记录，仍展示测速结果，总量标「待记录」。
@@ -118,9 +135,9 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 - 「今日」展示每小时的用量，近 7 天和近 30 天按自然日汇总。日期没有用量记录时，随相邻日期一起绘制[连续曲线](images/daily-project.png)，该日落在零线。悬停区分[没有记录](images/daily-missing.png)与[明确写入零](images/daily-zero.png)。
 - 暂停后，该来源退出会话、托盘和生成速度趋势。已保存用量仍纳入日期统计。总览不使用历史页的筛选条件。
 
-### 从 0.4.0 升级
+### 从 0.4.x 升级
 
-使用默认来源时，首次升级会自动开启新增的项目关联。原有计时设置保持不变。0.4.0 未区分从未开启和主动关闭，因此两者均保留关闭状态。之后暂停、继续和重启都沿用用户选择。清除来源后重新开启默认来源时两项均打开。
+Antigravity 的项目关联和原生计时随默认来源一起启用。旧版曾单独关闭的功能会在下次扫描时自动补齐。已暂停的来源要等到恢复后才会继续读取，自选目录仍只读所选日志。
 
 ### 从 0.3.x 升级
 
@@ -156,6 +173,7 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 
 ### Claude Code
 
+- `claude` 命令行写入的[本机会话](https://code.claude.com/docs/en/how-claude-code-works)统一归到 Claude Code。若设置了 [`CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/en/env-vars)，开启来源时可选择该目录下的 `projects` 文件夹。应用只扫描已授权目录。使用 [`--no-session-persistence`](https://code.claude.com/docs/en/cli-reference) 等方式未保存到本机的会话无法统计。
 - [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works)也包含用户输入、代码和工具结果。只从结构化字段提取统计信息。按 `message.id` 识别同一响应，缺失时使用 `requestId`，跨工具分块、重放、主会话和子会话去重。
 - 同一响应的[中间记录可能早于完整记录](https://github.com/ccusage/ccusage/issues/888)。优先使用有输出和停止原因的记录，再按时间和输出量选择。缺少输出时保留已知输入并标明部分统计。若以后兼容 [SDK 导出](https://code.claude.com/docs/en/agent-sdk/cost-tracking)，须单独处理逐步输出占位值和最终汇总。
 - 依照 [Anthropic 缓存口径](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)，输入总量为 `input_tokens`、`cache_read_input_tokens` 和 `cache_creation_input_tokens` 之和。缓存写入的细分时长不再加一次。
@@ -165,18 +183,18 @@ Codex 优先取正常完成事件的 `duration_ms`，也可用对应任务的开
 - 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按客户端目录、会话和 `step_index` 去重，同一步两份日志只取一份。当前识别状态为 `DONE` 且有明确输入和输出的 `PLANNER_RESPONSE` 和 `CHECKPOINT` 步骤。缺少目录时按[项目关联规则](#antigravity-项目关联)补全，缺少模型时显示「未知模型」。
 - [社区公开的脱敏样例](https://github.com/google-antigravity/antigravity-cli/issues/1533)包含已完成的 `PLANNER_RESPONSE` 步骤。部分版本的[本地记录](https://github.com/yetone/magpie/blob/main/internal/sessions/calls_agy.go)将新输入和缓存读取分列，此时两者相加得到输入总量。只有能确认语义的格式才采用这条公式，不能仅凭字段名判断。
 - [官方 CLI 结构化输出](https://antigravity.google/docs/cli/headless/)的示例有独立的 `total_tokens`。若以后支持用户自行保存的这类文件，按其字段定义单独解析，同次调用的步骤与最终汇总不能相加。TokenDock 不启动 CLI，也不轮询[额度查询](https://antigravity.google/docs/cli/commands/usage/)。
-- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“没有可核算的用量”。本机数据库匹配仅补充项目、父会话和计时，不通过数据库或语言服务器补用量。
+- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“没有可核算的用量”。本机数据库匹配仅补充项目、父会话、标题和计时，不通过数据库或语言服务器补用量。
 
 ## 授权、归属与增量更新
 
 1. **先选来源，再扫描**。限定用户选择的目录和文件模式。历史量大时先读近期记录，后台补齐旧文件。按记录时间归属日期，不能按文件修改时间划分。时间统一存为 UTC，按用户时区生成自然日，切换时区后重新聚合。
 2. **按工作目录归属项目**。优先使用记录中已有的工作目录及用户指定的目录映射，不扫描代码库。以本机加盐的路径摘要区分同名目录，允许手动合并多个工作树。缺少信息时保留“未归属项目”或“未知模型”，不从对话猜测项目名。Antigravity 使用 Claude 模型时，工具仍为 Antigravity。
-3. **记录与进度同时提交**。授权目录保存在本机设置中。统计库仅保存时间、可用的生成时长和整轮耗时、来源、模型、项目标识与别名、会话与问答和去重标识的加盐摘要、计数、解析版本、文件标识摘要和读取进度。项目关联开启期间另存用于归组的项目名和加盐标识摘要。原生计时开启期间另存步骤序号和核对所需的计数及文件状态。普通文件从上次完整行继续，半行等待写完。压缩文件未变化直接跳过，有变化则流式重读并去重。文件替换或截断须重新核对旧记录，避免只追加不纠正。
+3. **记录与进度同时提交**。授权目录保存在本机设置中。统计库仅保存时间、可用的生成时长和整轮耗时、来源、模型、项目标识与别名、会话与问答和去重标识的加盐摘要、计数、解析版本、文件标识摘要和读取进度。Antigravity 默认来源还保存用于归组的项目名和加盐标识摘要，以及匹配计时所需的步骤序号、计数和文件状态。普通文件从上次完整行继续，半行等待写完。压缩文件未变化直接跳过，有变化则流式重读并去重。文件替换或截断须重新核对旧记录，避免只追加不纠正。
 4. **监听失效仍可恢复**。优先监听活跃目录。启动、唤醒和定期校验时核对授权范围内的文件清单，达到监听上限时改用低频检查。暂停即停止读取。清除来源时同时移除派生记录、进度和授权设置，避免随后自动重建。
 
 ## 核算样例
 
-[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。
+[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个普通后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。另一组测试先导入审批与归档，再导入 120 个用户 Token 并追加审批。审批量从 1,020 增至 3,040，合计从 1,140 增至 3,160，参与估价的用量保持 120。
 
 下列均为合成样例。对应测试覆盖[会话与问答](../internal/index/activity_test.go)、[增量与全量对照](../internal/index/report_test.go)、[跨窗口选择](../internal/desktop/activity_test.go)、[滚动保持](../internal/desktop/scroll_test.go)、[解析](../internal/usage/parse_test.go)、[索引](../internal/index/scan_test.go)、[增量核算](../internal/index/accounting_test.go)、[固定分钟](../internal/usage/rate_test.go)、[回复计时](../internal/usage/message_test.go)、[计时补读与去重](../internal/index/messages_test.go)、[断点恢复](../internal/index/recent_test.go)、[按日连续绘图](../internal/desktop/trend_test.go)与[分档计价](../internal/usage/pricing_test.go)。
 

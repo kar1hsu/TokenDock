@@ -12,7 +12,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-const Version = "0.4.1"
+const Version = "0.5.0"
 const (
 	overview = iota
 	trends
@@ -244,8 +244,8 @@ func demo(now time.Time) *monitor.Snapshot {
 	for i, t := range usage.Tools {
 		status := index.Status{Tool: t, Authorized: true, Enabled: true, Files: 12 + i*7, Updated: now.Unix(), LastEvent: now.UnixMilli()}
 		if t == usage.Gravity {
-			status.ProjectLinks, status.LinkedSessions, status.LinkedTasks = true, 6, 5
-			status.NativeTiming, status.TimedSteps, status.EligibleSteps = true, 117, 120
+			status.LinkedSessions, status.LinkedTasks = 6, 5
+			status.TimedSteps, status.EligibleSteps = 117, 120
 		}
 		d.Sources[t] = monitor.Source{Status: status}
 		for day := 0; day < 30; day++ {
@@ -288,6 +288,13 @@ func demo(now time.Time) *monitor.Snapshot {
 			}
 			d.Recent = append(d.Recent, usage.Sample{Record: event})
 			d.Rows = append(d.Rows, event.Bucket(at))
+			if tool == usage.Codex && j%3 == 0 {
+				approval := event
+				approval.Model = usage.AutoReviewModel
+				approval.Counts = usage.Counts{Input: input / 3, Read: input / 4, Output: 36}
+				d.Recent = append(d.Recent, usage.Sample{Record: approval})
+				d.Rows = append(d.Rows, approval.Bucket(at))
+			}
 		}
 	}
 	d.Activity = exampleActivity(d)

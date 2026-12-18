@@ -9,11 +9,11 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-func sparkline(r usage.Report, m measure) {
-	ui.Box().Style(s.Width(94), s.Height(36)).Draw(func(p *ui.Painter, b ui.Rect) {
+func sparkline(r usage.Report, m measure) ui.Element {
+	return ui.Box().Style(s.Width(94), s.Height(36)).Draw(func(p *ui.Painter, b ui.Rect) {
 		largest := int64(1)
 		for _, c := range r.Slots {
-			largest = max(largest, m.value(c.Counts))
+			largest = max(largest, m.value(c))
 		}
 		if len(r.Slots) == 24 {
 			// The day still has future hours. Use ticks instead of
@@ -21,9 +21,9 @@ func sparkline(r usage.Report, m measure) {
 			step := b.W / 24
 			for i, c := range r.Slots {
 				x := b.X + (float32(i)+.5)*step
-				h := (b.H - 2) * float32(m.value(c.Counts)) / float32(largest)
+				h := (b.H - 2) * float32(m.value(c)) / float32(largest)
 				color := m.color()
-				if !r.Recorded[i] {
+				if !r.Recorded[i] || m == costView && c.Cost.Priced == 0 {
 					color = ink.Alpha(.12)
 				}
 				p.Fill(ui.Rect{X: x - step*.35, Y: b.Y + b.H - max(2, h), W: step * .7, H: max(2, h)}, color, 1.3)
@@ -32,7 +32,7 @@ func sparkline(r usage.Report, m measure) {
 		}
 		points := make([]ui.Point, len(r.Slots))
 		for i, c := range r.Slots {
-			points[i] = ui.Point{X: b.X + float32(i)*b.W/float32(len(points)-1), Y: b.Y + b.H - 2 - float32(m.value(c.Counts))*float32(b.H-4)/float32(largest)}
+			points[i] = ui.Point{X: b.X + float32(i)*b.W/float32(len(points)-1), Y: b.Y + b.H - 2 - float32(m.value(c))*float32(b.H-4)/float32(largest)}
 		}
 		// Match the full daily chart, including unreported dates on the baseline.
 		wash(p, points, b.Y+b.H-2, 1.8, m.color())
@@ -40,15 +40,15 @@ func sparkline(r usage.Report, m measure) {
 }
 
 func cacheRing(c usage.Counts, col s.Color, compact func() bool) {
-	ui.Box().Style(s.Width(94), s.Height(51), s.When(compact, s.Height(43))).Draw(func(p *ui.Painter, b ui.Rect) {
+	ui.Box().Style(s.Width(94), s.Height(37), s.When(compact, s.Height(31))).Draw(func(p *ui.Painter, b ui.Rect) {
 		frac := float64(0)
 		if c.Input != 0 && c.Missing&usage.NoRead == 0 {
 			frac = float64(c.Read) / float64(c.Input)
 		}
-		x, y, rad := b.X+b.W*.5, b.Y+b.H*.5, b.H/2-4
+		x, y, rad := b.X+b.W*.5, b.Y+b.H*.5, b.H/2-3
 		var base ui.Path
 		base.Circle(x, y, rad)
-		p.StrokePath(&base, 5.5, ink.Alpha(.083))
+		p.StrokePath(&base, 4, ink.Alpha(.083))
 		if frac == 0 {
 			return
 		}
@@ -62,7 +62,7 @@ func cacheRing(c usage.Counts, col s.Color, compact func() bool) {
 				arc.LineTo(px, py)
 			}
 		}
-		p.StrokePathGradient(&arc, 5.5, ui.LinearGradient{From: col, To: pair("#52C3A8", "#2BAE96"), Angle: 135})
+		p.StrokePathGradient(&arc, 4, ui.LinearGradient{From: col, To: pair("#52C3A8", "#2BAE96"), Angle: 135})
 	})
 }
 

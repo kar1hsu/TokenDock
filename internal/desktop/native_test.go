@@ -60,8 +60,8 @@ func TestNativeSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = catalog.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT);
-		INSERT INTO conversation_summaries VALUES('synthetic','["file:///workspace/Studio"]')`)
+	_, err = catalog.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT,title TEXT);
+		INSERT INTO conversation_summaries VALUES('synthetic','["file:///workspace/Studio"]','交互设计')`)
 	if err != nil {
 		catalog.Close()
 		t.Fatal(err)
@@ -117,8 +117,8 @@ func TestNativeSmoke(t *testing.T) {
 		grant := snap.Sources[usage.Gravity]
 		title, _ := scopedTrayText(snap, d.v.focus.Peek())
 		return d.v.page.Peek() == trends && title == (menuSpeed{total: "108"}) &&
-			grant.NativeTiming && grant.ProjectLinks && grant.LinkedSessions == 1 &&
-			len(snap.Activity.Sessions) == 1 && snap.Activity.Sessions[0].Home.Name == "Studio"
+			grant.GravityMetadata() && grant.LinkedSessions == 1 &&
+			len(snap.Activity.Sessions) == 1 && snap.Activity.Sessions[0].Home.Name == "Studio" && snap.Activity.Sessions[0].Title == "交互设计"
 	})
 	if runtime.GOOS == "darwin" {
 		waitFor("single speed takes less space", func() bool {
@@ -159,7 +159,7 @@ func TestNativeSmoke(t *testing.T) {
 		menu, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
 		return menu == (menuSpeed{generated: "40"}) && d.v.live.Peek().Activity.Total.Total() == 216
 	})
-	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
+	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","model":"gpt-6.3-astra","service_tier":"priority","usage":{"input_tokens":1000,"output_tokens":81}}}
 {"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","duration_ms":2500}}
 `, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -169,6 +169,19 @@ func TestNativeSmoke(t *testing.T) {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
 		return title == (menuSpeed{generated: "40", total: "1.1K"}) && d.v.live.Peek().Activity.Total.Total() == 1297
 	})
+	checkPrice := func(label string, base int64) {
+		waitFor(label, func() bool {
+			snap := d.v.live.Peek()
+			c := snap.Activity.Resolve(d.v.focus.Peek()).Cost
+			return c.Fast == 1 && c.FastExtra == base && c.NanoUSD() == 2*base &&
+				snap.Activity.Total.Total() == 1297 && snap.Activity.ByTool[usage.Codex].Cost == c
+		})
+	}
+	checkPrice("Fast pricing reaches the selected answer", 1000*8000+81*40000)
+	d.worker.Submit(monitor.Command{Action: monitor.SetPrice, Model: "gpt-6.3-astra", Price: usage.Prices{Input: 1000, Output: 5000}})
+	checkPrice("local price updates the open tray", 1000*1000+81*5000)
+	d.worker.Submit(monitor.Command{Action: monitor.ResetPrice, Model: "gpt-6.3-astra"})
+	checkPrice("removing the override restores bundled prices", 1000*8000+81*40000)
 	if d.v.toggleSpeed != nil {
 		waitFor("both speeds take less space", func() bool {
 			both = d.tray.Bounds().Width
@@ -208,19 +221,19 @@ func TestNativeSmoke(t *testing.T) {
 	waitFor("explicit source navigation remembers the report", func() bool {
 		return d.v.page.Peek() == sources && d.v.sourceBack == trends
 	})
-	d.worker.Submit(monitor.Command{Action: monitor.DisableProjectLinks, Tool: usage.Gravity})
-	waitFor("disabling project links preserves timing and usage", func() bool {
+	d.worker.Submit(monitor.Command{Action: monitor.Pause, Tool: usage.Gravity})
+	waitFor("pausing removes Antigravity from active statistics", func() bool {
 		snap := d.v.live.Peek()
 		grant := snap.Sources[usage.Gravity]
-		return grant.NativeTiming && !grant.ProjectLinks && snap.Activity != nil && len(snap.Activity.Sessions) == 2 &&
-			snap.Activity.ByTool[usage.Gravity].Total() == 216 &&
-			snap.Activity.Sessions[1].Home.ID == "unknown"
+		return !grant.Enabled && grant.Authorized && snap.Activity != nil &&
+			len(snap.Activity.Sessions) == 1 && snap.Activity.Total.Total() == 1081
 	})
-	d.worker.Submit(monitor.Command{Action: monitor.EnableProjectLinks, Tool: usage.Gravity})
-	waitFor("restoring project links regroups existing usage", func() bool {
+	d.worker.Submit(monitor.Command{Action: monitor.Enable, Tool: usage.Gravity})
+	waitFor("resuming restores workspace links and timing automatically", func() bool {
 		snap := d.v.live.Peek()
-		return snap.Sources[usage.Gravity].LinkedSessions == 1 && snap.Activity != nil &&
-			len(snap.Activity.Sessions) == 2 && snap.Activity.Sessions[1].Home.Name == "Studio"
+		grant := snap.Sources[usage.Gravity]
+		return grant.Enabled && grant.GravityMetadata() && grant.LinkedSessions == 1 && snap.Activity != nil &&
+			len(snap.Activity.Sessions) == 2 && snap.Activity.Sessions[1].Home.Name == "Studio" && snap.Activity.Sessions[1].Title == "交互设计"
 	})
 	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })
