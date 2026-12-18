@@ -14,9 +14,10 @@ const PriceDate = "2026-12-12"
 // Estimate stores nanodollars, so tiny requests add up before rounding for display.
 // Only measured usage can contribute to cost. An unpriced request is not free.
 type Estimate struct {
-	Input, Read, Write, Output     int64
-	Priced, Unpriced               int
-	Partial, MissingRead, Overflow bool
+	Input, Read, Write, Output               int64
+	Priced, Unpriced, Excluded, Fast, Custom int
+	FastExtra                                int64 // the additional charge, already included in the four components
+	Partial, MissingRead, Overflow           bool
 }
 
 func (e Estimate) NanoUSD() int64 { return e.Input + e.Read + e.Write + e.Output }
@@ -28,6 +29,7 @@ func (e Estimate) Plus(v Estimate) Estimate {
 	return Estimate{
 		Input: e.Input + v.Input, Read: e.Read + v.Read, Write: e.Write + v.Write, Output: e.Output + v.Output,
 		Priced: e.Priced + v.Priced, Unpriced: e.Unpriced + v.Unpriced,
+		Excluded: e.Excluded + v.Excluded, Fast: e.Fast + v.Fast, Custom: e.Custom + v.Custom, FastExtra: e.FastExtra + v.FastExtra,
 		Partial: e.Partial || v.Partial, MissingRead: e.MissingRead || v.MissingRead,
 	}
 }
@@ -43,23 +45,30 @@ func (t Totals) Plus(v Totals) Totals {
 	return Totals{Counts: t.Counts.Plus(v.Counts), Cost: t.Cost.Plus(v.Cost)}
 }
 
-type prices struct{ input, read, write, output int64 }
+// Prices are in thousandths of a USD per million tokens, or nanodollars per token.
+type Prices struct{ Input, Read, Write, Output int64 }
 
 // usd accepts USD per million tokens and converts once to nanodollars per token.
-func usd(input, read, write, output float64) prices {
+func usd(input, read, write, output float64) Prices {
 	unit := func(n float64) int64 { return int64(math.Round(n * 1000)) }
-	return prices{unit(input), unit(read), unit(write), unit(output)}
+	return Prices{unit(input), unit(read), unit(write), unit(output)}
 }
 
 type tariff struct {
-	standard, long prices
-	threshold      int64
+	standard    Prices
+	threshold   int64
+	codexFast   bool // Fast doubles the applicable tier for these models
+	allFivefold bool // this tier scales all four components uniformly
 }
 
-func fixed(p prices) tariff { return tariff{standard: p} }
+func fixed(p Prices) tariff { return tariff{standard: p} }
 
-func tiered(p prices, threshold int64) tariff {
-	return tariff{p, prices{p.input * 2, p.read * 2, p.write * 2, p.output * 3 / 2}, threshold}
+func tiered(p Prices, threshold int64) tariff {
+	return tariff{standard: p, threshold: threshold}
+}
+
+func codexFast(p Prices) tariff {
+	return tariff{standard: p, threshold: 272000, codexFast: true}
 }
 
 // Columns: uncached input, cache read, short cache write, output.
@@ -71,12 +80,12 @@ var tariffs = func() map[string]tariff {
 			m[id] = t
 		}
 	}
-	add(tiered(usd(8, .4, 10, 40), 272000), "gpt-6.3-astra", "gpt-6.2-astra")
-	add(tiered(usd(10, 1, 12.5, 50), 272000), "gpt-6-astra")
-	add(tiered(usd(2, .1, 2.5, 10), 272000), "gpt-6.2-sol", "gpt-6.1-sol")
-	add(tiered(usd(2, .2, 2.5, 10), 272000), "gpt-6-sol")
-	add(tiered(usd(1, .05, 1.25, 5), 272000), "gpt-6.1-terra")
-	add(tiered(usd(.1, .01, .125, .5), 272000), "gpt-6-luna")
+	add(codexFast(usd(8, .4, 10, 40)), "gpt-6.3-astra", "gpt-6.2-astra")
+	add(codexFast(usd(10, 1, 12.5, 50)), "gpt-6-astra")
+	add(codexFast(usd(2, .1, 2.5, 10)), "gpt-6.2-sol", "gpt-6.1-sol")
+	add(codexFast(usd(2, .2, 2.5, 10)), "gpt-6-sol")
+	add(codexFast(usd(1, .05, 1.25, 5)), "gpt-6.1-terra")
+	add(codexFast(usd(.1, .01, .125, .5)), "gpt-6-luna")
 	add(tiered(usd(5, .5, 5, 30), 272000), "gpt-5.5")
 	add(tiered(usd(2.5, .25, 2.5, 15), 272000), "gpt-5.4")
 	add(fixed(usd(.75, .075, .75, 4.5)), "gpt-5.4-mini")
@@ -91,7 +100,7 @@ var tariffs = func() map[string]tariff {
 	add(fixed(usd(10, 1, 12.5, 50)), "claude-fable-5", "claude-mythos-5")
 	add(fixed(usd(4, .2, 5, 20)), "claude-opus-5-5")
 	add(fixed(usd(2, .1, 2.5, 10)), "claude-sonnet-5-5")
-	add(tariff{usd(.1, .01, .125, .5), usd(.5, .05, .625, 2.5), 100000}, "claude-haiku-5-5")
+	add(tariff{standard: usd(.1, .01, .125, .5), threshold: 100000, allFivefold: true}, "claude-haiku-5-5")
 	add(fixed(usd(5, .5, 6.25, 25)), "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5")
 	add(fixed(usd(15, 1.5, 18.75, 75)), "claude-opus-4-1", "claude-opus-4")
 	add(fixed(usd(2, .2, 2.5, 10)), "claude-sonnet-5")
@@ -111,10 +120,10 @@ var tariffs = func() map[string]tariff {
 
 // Only remove recognized provider decorations, dated snapshots and effort
 // labels. In particular, never guess a price from a similar model or tool.
-func tariffFor(model string) (tariff, bool) {
+func priceID(model string) string {
 	id := strings.ToLower(strings.TrimSpace(model))
-	if p, ok := tariffs[id]; ok {
-		return p, true
+	if _, ok := tariffs[id]; ok {
+		return id
 	}
 	for _, prefix := range []string{"openai/", "anthropic/", "google/", "models/"} {
 		if strings.HasPrefix(id, prefix) {
@@ -147,8 +156,7 @@ func tariffFor(model string) (tariff, bool) {
 			id = "gemini-4-hydrogen"
 		}
 	}
-	p, ok := tariffs[id]
-	return p, ok
+	return id
 }
 
 func (r Record) Totals() Totals {
@@ -156,20 +164,53 @@ func (r Record) Totals() Totals {
 }
 
 func (r Record) estimate() Estimate {
-	t, ok := tariffFor(r.Model)
+	if IsSystemReview(r.Tool, r.Model) {
+		return Estimate{Excluded: 1}
+	}
+	id := priceID(r.Model)
+	t, ok := tariffs[id]
+	if r.custom != nil {
+		t.standard, ok = *r.custom, true
+	}
 	if !ok || !valid(r.Counts) {
 		return Estimate{Unpriced: 1}
 	}
 	p := t.standard
-	if t.threshold > 0 && r.Input > t.threshold {
-		p = t.long
+	long := t.threshold > 0 && r.Input > t.threshold
+	fast := r.Fast && r.Tool == Codex && t.codexFast
+	// Bound all products including the long-context tier. A price
+	// of zero is a valid explicit override.
+	mult := int64(1)
+	if long {
+		mult = 3
+		if t.allFivefold {
+			mult = 5
+		}
 	}
-	if r.Total() > math.MaxInt64/max(p.input, p.read, p.write, p.output) {
+	if fast {
+		mult *= 2
+	}
+	if r.Total() > math.MaxInt64/max(1, max(p.Input, p.Read, p.Write, p.Output)*mult) {
 		return Estimate{Overflow: true}
 	}
-	return Estimate{
-		Input: (r.Input - r.Read - r.Write) * p.input, Read: r.Read * p.read,
-		Write: r.Write * p.write, Output: r.Output * p.output,
+	e := Estimate{
+		Input: (r.Input - r.Read - r.Write) * p.Input, Read: r.Read * p.Read,
+		Write: r.Write * p.Write, Output: r.Output * p.Output,
 		Priced: 1, Partial: r.Partial, MissingRead: r.Input > 0 && r.Missing&NoRead != 0,
 	}
+	if r.custom != nil {
+		e.Custom = 1
+	}
+	if long {
+		if t.allFivefold {
+			e.Input, e.Read, e.Write, e.Output = e.Input*5, e.Read*5, e.Write*5, e.Output*5
+		} else {
+			e.Input, e.Read, e.Write, e.Output = e.Input*2, e.Read*2, e.Write*2, e.Output*3/2
+		}
+	}
+	if fast {
+		e.Fast, e.FastExtra = 1, e.NanoUSD()
+		e.Input, e.Read, e.Write, e.Output = e.Input*2, e.Read*2, e.Write*2, e.Output*2
+	}
+	return e
 }

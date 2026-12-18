@@ -175,7 +175,7 @@ func systemHint(c usage.SystemUsage) string {
 	if c.Total() == 0 {
 		return ""
 	}
-	return "\n系统后台另有 " + breakdown(c.Total(), c.Partial, number) + " tok（Codex 自动审批），未计入总量和预估费用。"
+	return "\n其中 Codex 自动审批 " + breakdown(c.Total(), c.Partial, number) + " tok，已计入总量，不计价。"
 }
 
 func genHint(m usage.Metrics) string {

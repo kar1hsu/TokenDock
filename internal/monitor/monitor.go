@@ -26,12 +26,16 @@ const (
 	DisableNativeTiming
 	EnableProjectLinks
 	DisableProjectLinks
+	SetPrice
+	ResetPrice
 )
 
 type Command struct {
 	Action                   Action
 	Tool                     usage.Tool
 	Folder, ProjectID, Title string
+	Model                    string
+	Price                    usage.Prices
 }
 
 type Source struct {
@@ -40,6 +44,7 @@ type Source struct {
 	Busy, Failed bool
 }
 type Snapshot struct {
+	Prices   usage.PriceBook
 	Activity *usage.Activity
 	Sources  map[usage.Tool]Source
 	Rows     []usage.Bucket
@@ -142,6 +147,7 @@ func (w *Worker) load(ctx context.Context) error {
 		return err
 	}
 	w.state.Rows, w.state.Aliases, w.state.Activity = reports.Rows, aliases, reports.Activity
+	w.state.Prices = reports.Prices
 	w.state.Recent, w.state.RateTime = reports.Recent, now
 	return nil
 }
@@ -158,6 +164,10 @@ func (w *Worker) configure(ctx context.Context, c Command) error {
 		err = w.db.Clear(ctx, c.Tool)
 	case Alias:
 		err = w.db.SetAlias(ctx, c.ProjectID, strings.TrimSpace(c.Title))
+	case SetPrice:
+		err = w.db.SetPrice(ctx, c.Model, &c.Price)
+	case ResetPrice:
+		err = w.db.SetPrice(ctx, c.Model, nil)
 	case EnableNativeTiming, DisableNativeTiming, EnableProjectLinks, DisableProjectLinks:
 		if c.Tool != usage.Gravity {
 			return index.ErrFolder
@@ -359,6 +369,10 @@ func (w *Worker) Run(ctx context.Context) {
 				continue
 			}
 			initial = false
+			if cmd.Action == SetPrice || cmd.Action == ResetPrice {
+				// Pricing changes only require the local index, never an extra log scan.
+				continue
+			}
 		}
 		w.scan(ctx, manual)
 	}

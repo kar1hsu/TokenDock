@@ -1,7 +1,6 @@
 package usage
 
 import (
-	"reflect"
 	"testing"
 	"time"
 )
@@ -22,8 +21,8 @@ func TestApprovalFiltersAndRates(t *testing.T) {
 		v := rec
 		v.Tool, v.Model = tc.tool, tc.model
 		r := Filter{Days: Today}.Report([]Bucket{v.Bucket(now)}, now)
-		if (r.System.Total() == 130) != tc.system || r.Total()+r.System.Total() != 130 ||
-			r.Recorded[0] == tc.system || r.Partial == tc.system || r.System.Partial != tc.system {
+		if (r.System.Total() == 130) != tc.system || r.Total() != 130 || (r.Cost.Excluded == 1) != tc.system ||
+			!r.Recorded[0] || !r.Partial || r.System.Partial != tc.system {
 			t.Fatalf("%s %q: user %+v, system %+v", tc.tool, tc.model, r.Totals, r.System)
 		}
 	}
@@ -42,9 +41,9 @@ func TestApprovalFiltersAndRates(t *testing.T) {
 		if r.System.Total() != tc.want {
 			t.Fatalf("%+v: got %d, want %d", tc.f, r.System.Total(), tc.want)
 		}
-		r.System = SystemUsage{}
-		if !reflect.DeepEqual(r, tc.f.Report(rows[:1], now)) {
-			t.Fatalf("approval changed user report %+v", tc.f)
+		base := tc.f.Report(rows[:1], now)
+		if r.Total() != base.Total()+tc.want || r.ByModel[AutoReviewModel].Total() != tc.want || r.Cost.NanoUSD() != base.Cost.NanoUSD() || r.Cost.Unpriced != 0 {
+			t.Fatalf("wrong usage or cost for %+v", tc.f)
 		}
 	}
 	recent := []Sample{
@@ -52,7 +51,9 @@ func TestApprovalFiltersAndRates(t *testing.T) {
 		{Record: primary, GenerationMS: 1000},
 	}
 	f := Filter{}
-	if !reflect.DeepEqual(f.Rates(recent, now), f.Rates(recent[2:], now)) || !NextRateChange(recent[:2], now).IsZero() {
+	live := f.Rates(recent, now).Current()
+	speed, ok := live.Generation()
+	if !ok || speed != 20 || live.Total() != 251 || live.Timed != 1 || NextRateChange(recent[:2], now).IsZero() {
 		t.Fatal("approval timing affected live speed, user totals or the next tick")
 	}
 }
@@ -64,7 +65,7 @@ func TestApprovalDoesNotCreateOrReplaceAnswers(t *testing.T) {
 	b.Add("linked", Boundary{Turn: "approval", RootSession: "s", RootTurn: "q"}, review)
 	b.Add("timer", Boundary{Turn: "tick"}, Sample{Record: review.Record, GenerationMS: 10, MessageTokens: 34})
 	early := b.Build()
-	if len(early.Sessions) != 0 || len(early.ByTool) != 0 || early.Total.Responses != 0 || early.Resolve(Focus{Scope: Global}).System.Total() != 2002 {
+	if len(early.Sessions) != 0 || len(early.ByTool) != 1 || early.Total.Total() != 2002 || early.Total.Responses != 0 || early.Resolve(Focus{Scope: Global}).System.Total() != 2002 {
 		t.Fatal("approval created a session or lost its separate subtotal", early)
 	}
 	user := Sample{Record: Record{At: 1000, Tool: Codex, Model: "gpt-5.3-codex", Counts: Counts{Input: 100, Output: 21}}, GenerationMS: 1000}
@@ -80,7 +81,7 @@ func TestApprovalDoesNotCreateOrReplaceAnswers(t *testing.T) {
 		want  int64
 	}{{Latest, 1001}, {Conversation, 2002}, {Global, 3003}} {
 		x := a.Resolve(Focus{Scope: tc.scope})
-		if x.Total() != 242 || x.System.Total() != tc.want || !x.System.Partial || x.Partial || x.BackgroundTokens != 121 ||
+		if x.Total() != 242+tc.want || x.System.Total() != tc.want || !x.System.Partial || x.Partial || x.BackgroundTokens != 121 ||
 			x.Cost.Priced != 2 || x.Cost.Unpriced != 0 || x.Questions != 1 || x.Last != 1000 || x.Timed != 1 || x.DurationMS != 1000 || x.Model != user.Model {
 			t.Fatalf("scope %d: %+v", tc.scope, x.Metrics)
 		}

@@ -86,7 +86,7 @@ func TestPriceSurvivesGroupingAndTiming(t *testing.T) {
 	a := builder.Build()
 	r := Filter{Days: Week}.Report(buckets, now)
 	live := Filter{}.Rates(recent, now)
-	want := Estimate{Input: 2*150000*8000 + 10000*2000 + 10000*1750, Output: 100 * (40000*2 + 10000 + 14000), Priced: 4}
+	want := Estimate{Input: 2*150000*8000 + 10000*2000 + 10000*1750, Output: 100 * (40000*2 + 10000 + 14000), Priced: 4, Excluded: 1}
 	for _, cost := range []Estimate{a.Total.Cost, a.ByTool[Codex].Cost, a.Sessions[0].Cost, a.Sessions[0].Answers[0].Cost,
 		r.Cost, r.Slots[6].Cost, r.ByProject[project].Cost, r.ByTool[Codex].Cost, live.Current().Cost, live.ByProject[project].Cost} {
 		if cost != want {
@@ -101,6 +101,7 @@ func TestPriceSurvivesGroupingAndTiming(t *testing.T) {
 		t.Fatal(cost)
 	}
 	builder.Forget(Codex, "review", "auto")
+	want.Excluded = 0
 	if next := builder.Build(); next.Total.Cost != want || next.Total.System.Total() != 0 || a.Total.System.Total() != 50100 {
 		t.Fatal("replaying approval usage changed user costs or an earlier snapshot")
 	}

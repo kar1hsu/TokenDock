@@ -36,9 +36,7 @@ func options(d *monitor.Snapshot) choices {
 		}
 	}
 	for _, b := range d.Rows {
-		if !usage.IsSystemReview(b.Tool, b.Model) {
-			add(b.Model, b.Project)
-		}
+		add(b.Model, b.Project)
 	}
 	now := d.Now()
 	start := usage.TrendStart(now).UnixMilli()
@@ -124,8 +122,11 @@ func (v *view) statsPage(page int) {
 	data := ui.NewMemo(func() *statsReport { return v.report(tab) })
 	mode, pref := tab.history, tab.pref
 	aliases := ui.NewSignal(false)
+	prices := ui.NewSignal(false)
 	if page == projects {
 		v.aliasEditor(aliases)
+	} else if page == models {
+		v.priceEditor(prices)
 	}
 	size := ui.Current().Size()
 	compact := func() bool { return size.Get().Height < 675 }
@@ -155,6 +156,8 @@ func (v *view) statsPage(page int) {
 				})
 				if page == projects && len(d.Aliases) > 0 {
 					action("项目别名", editIcon, soft, func() { aliases.Set(true) })
+				} else if page == models {
+					action("模型定价", editIcon, soft, func() { prices.Set(true) })
 				}
 				return
 			}
@@ -201,7 +204,7 @@ func (v *view) statsPage(page int) {
 		d, f, r, rates := state.snapshot, state.filter, state.totals, state.rates
 		// A message can arrive before today's first token usage record.
 		if len(r.ByTool) == 0 && (rates == nil || !hasGeneration(rates)) {
-			v.emptyReport(state, tab)
+			v.emptyReport(d, tab)
 			return
 		}
 		metric := mode
@@ -255,14 +258,9 @@ func coverage(snap *monitor.Snapshot, r usage.Report, filter usage.Tool) string 
 	return ""
 }
 
-func (v *view) emptyReport(state *statsReport, tab *reportTab) {
-	if state.totals.System.Total() > 0 {
-		word("当前范围仅有系统后台用量", 13, s.Regular, muted)
-		systemSummary(state.totals, tab.systemOpen)
-		return
-	}
+func (v *view) emptyReport(d *monitor.Snapshot, tab *reportTab) {
 	if tab.filter.Get() == (usage.Filter{}) {
-		v.empty(state.snapshot)
+		v.empty(d)
 		return
 	}
 	ui.Column().Style(centered, s.Grow(1), s.Gap(12)).Children(func() {

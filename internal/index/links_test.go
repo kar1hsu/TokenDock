@@ -115,7 +115,7 @@ func TestCodexAutoReviewReplay(t *testing.T) {
 		check(t, err)
 		r := usage.Filter{Days: usage.Today}.Report(d.Rows, now)
 		live := usage.Filter{}.Rates(d.Recent, now).Current()
-		if r.Total() != user || r.System.Total() != system || d.Activity.Total.System != r.System ||
+		if r.Total() != user+system || r.System.Total() != system || d.Activity.Total.System != r.System ||
 			d.Activity.Total.Totals != r.Totals || live.Totals != r.Totals || r.Cost.Unpriced != 0 {
 			t.Fatalf("user %d, system %d: %+v, activity %+v, live %+v", user, system, r, d.Activity.Total, live)
 		}
@@ -129,7 +129,7 @@ func TestCodexAutoReviewReplay(t *testing.T) {
 	appendText(t, file, linkedTurn("b", "q", usage.AutoReviewModel, now, 2000))
 	next := read(120, 3040)
 	x := next.Resolve(usage.Focus{})
-	if x.System.Total() != 3040 || x.Total() != 120 || x.Timed != 1 || x.Session.BackgroundThreads != 0 ||
+	if x.System.Total() != 3040 || x.Total() != 3160 || x.Timed != 1 || x.Session.BackgroundThreads != 0 ||
 		x.BackgroundTokens != 0 || a.Resolve(usage.Focus{}).System.Total() != 1020 {
 		t.Fatal("late approval changed the question, its clock or a published snapshot", x)
 	}
@@ -140,7 +140,7 @@ func TestCodexAutoReviewReplay(t *testing.T) {
 	check(t, s.Pause(ctx, usage.Codex))
 	d, err := s.Reports(ctx, now)
 	check(t, err)
-	if r := (usage.Filter{Days: usage.Today}).Report(d.Rows, now); r.Total() != 120 || r.System.Total() != 3040 || len(d.Activity.Sessions) != 0 || d.Activity.Total.System.Total() != 0 {
+	if r := (usage.Filter{Days: usage.Today}).Report(d.Rows, now); r.Total() != 3160 || r.System.Total() != 3040 || len(d.Activity.Sessions) != 0 || d.Activity.Total.System.Total() != 0 {
 		t.Fatal("pause should preserve historical totals only")
 	}
 	check(t, s.Clear(ctx, usage.Codex))

@@ -159,7 +159,7 @@ func TestNativeSmoke(t *testing.T) {
 		menu, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
 		return menu == (menuSpeed{generated: "40"}) && d.v.live.Peek().Activity.Total.Total() == 216
 	})
-	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","usage":{"input_tokens":1000,"output_tokens":81}}}
+	data += fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"turn_id":"one","response_id":"only","model":"gpt-6.3-astra","service_tier":"priority","usage":{"input_tokens":1000,"output_tokens":81}}}
 {"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","duration_ms":2500}}
 `, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -169,6 +169,19 @@ func TestNativeSmoke(t *testing.T) {
 		title, _ := scopedTrayText(d.v.live.Peek(), d.v.focus.Peek())
 		return title == (menuSpeed{generated: "40", total: "1.1K"}) && d.v.live.Peek().Activity.Total.Total() == 1297
 	})
+	checkPrice := func(label string, base int64) {
+		waitFor(label, func() bool {
+			snap := d.v.live.Peek()
+			c := snap.Activity.Resolve(d.v.focus.Peek()).Cost
+			return c.Fast == 1 && c.FastExtra == base && c.NanoUSD() == 2*base &&
+				snap.Activity.Total.Total() == 1297 && snap.Activity.ByTool[usage.Codex].Cost == c
+		})
+	}
+	checkPrice("Fast pricing reaches the selected answer", 1000*8000+81*40000)
+	d.worker.Submit(monitor.Command{Action: monitor.SetPrice, Model: "gpt-6.3-astra", Price: usage.Prices{Input: 1000, Output: 5000}})
+	checkPrice("local price updates the open tray", 1000*1000+81*5000)
+	d.worker.Submit(monitor.Command{Action: monitor.ResetPrice, Model: "gpt-6.3-astra"})
+	checkPrice("removing the override restores bundled prices", 1000*8000+81*40000)
 	if d.v.toggleSpeed != nil {
 		waitFor("both speeds take less space", func() bool {
 			both = d.tray.Bounds().Width

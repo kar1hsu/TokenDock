@@ -118,10 +118,15 @@ type codexLine struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
 	Payload   struct {
-		ID         string      `json:"id"`
-		Type       string      `json:"type"`
-		CWD        string      `json:"cwd"`
-		Model      string      `json:"model"`
+		ID       string          `json:"id"`
+		Type     string          `json:"type"`
+		CWD      string          `json:"cwd"`
+		Model    string          `json:"model"`
+		Tier     json.RawMessage `json:"service_tier"`
+		Settings *struct {
+			Tier  json.RawMessage `json:"service_tier"`
+			Model string          `json:"model"`
+		} `json:"thread_settings"`
 		Fork       string      `json:"forked_from_id"`
 		ResponseID string      `json:"response_id"`
 		TurnID     string      `json:"turn_id"`
@@ -138,11 +143,16 @@ type codexLine struct {
 	} `json:"payload"`
 }
 
+func fastTier(raw json.RawMessage) bool {
+	return bytes.Equal(raw, []byte(`"fast"`)) || bytes.Equal(raw, []byte(`"priority"`))
+}
+
 func (p *Parser) codex(line []byte) (*Event, error) {
 	// The prefilter skips large messages. Only typed, top-level fields below
 	// can yield records, even if a user pasted a transcript inside a prompt.
 	if !bytes.Contains(line, []byte("token_count")) && !bytes.Contains(line, []byte("token_usage_record")) &&
 		!bytes.Contains(line, []byte("session_meta")) && !bytes.Contains(line, []byte("turn_context")) &&
+		!bytes.Contains(line, []byte("thread_settings_applied")) &&
 		!bytes.Contains(line, []byte("task_started")) && !bytes.Contains(line, []byte("turn_started")) &&
 		!bytes.Contains(line, []byte("task_complete")) && !bytes.Contains(line, []byte("turn_complete")) {
 		return nil, nil
@@ -169,12 +179,27 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 		c.Start = !c.Fork
 		return nil, nil
 	case "turn_context":
+		// A partial context can omit the tier. Explicit null clears it.
+		if v.Tier != nil {
+			c.Fast = fastTier(v.Tier)
+		}
 		if v.CWD != "" {
 			c.Project = p.project(v.CWD)
 		}
-		c.Model = modelName(v.Model)
+		if v.Model != "" {
+			c.Model = modelName(v.Model)
+		}
 	case "event_msg":
 		switch v.Type {
+		case "thread_settings_applied":
+			if v.Settings != nil {
+				// A full settings snapshot omits the tier after switching back.
+				c.Fast = fastTier(v.Settings.Tier)
+				if v.Settings.Model != "" {
+					c.Model = modelName(v.Settings.Model)
+				}
+			}
+			return nil, nil
 		case "task_started", "turn_started", "task_complete", "turn_complete", "token_count":
 		default:
 			return nil, nil
@@ -251,6 +276,9 @@ func (p *Parser) codex(line []byte) (*Event, error) {
 			}
 		}
 		e := p.event(at, Digest(p.Salt, "response", v.ResponseID), count)
+		if v.Tier != nil {
+			e.Fast = fastTier(v.Tier)
+		}
 		p.finishItems(e, v.TurnID != "")
 		if v.Model != "" {
 			e.Model = modelName(v.Model)

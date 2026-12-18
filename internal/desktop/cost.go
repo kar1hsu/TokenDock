@@ -28,6 +28,9 @@ func dollars(n int64) string {
 }
 
 func costText(c usage.Estimate) string {
+	if c.Excluded > 0 && c.Priced == 0 && c.Unpriced == 0 && !c.Overflow {
+		return "不计价"
+	}
 	if c.Overflow || c.Priced == 0 {
 		return "—"
 	}
@@ -44,10 +47,22 @@ func costHint(c usage.Estimate) string {
 		return "用量超出可估算范围。"
 	case c.Priced == 0 && c.Unpriced > 0:
 		return fmt.Sprintf("缺少可用的模型价格，%d 条记录仅计入 Token 用量。", c.Unpriced)
+	case c.Priced == 0 && c.Excluded > 0:
+		return "Codex 自动审批已计入 Token 总量，不参与费用估算。"
 	case c.Priced == 0:
 		return "等待用量记录。"
 	}
-	hint := fmt.Sprintf("预估费用  %s  ·  标准 API 价（美元）\n普通输入  %s   ·   输出  %s\n缓存读取  %s   ·   缓存写入  %s", dollars(c.NanoUSD()), dollars(c.Input), dollars(c.Output), dollars(c.Read), dollars(c.Write))
+	hint := fmt.Sprintf("预估费用  %s  ·  美元\n普通输入  %s   ·   输出  %s\n缓存读取  %s   ·   缓存写入  %s", dollars(c.NanoUSD()), dollars(c.Input), dollars(c.Output), dollars(c.Read), dollars(c.Write))
+	if c.Fast > 0 {
+		hint += "\nFast 加价前合计  " + dollars(c.NanoUSD()-c.FastExtra)
+		hint += fmt.Sprintf("\nCodex Fast ×2  ·  %d 条，已含加价 %s", c.Fast, dollars(c.FastExtra))
+	}
+	if c.Custom > 0 {
+		hint += fmt.Sprintf("\n%d 条使用自定义单价", c.Custom)
+	}
+	if c.Excluded > 0 {
+		hint += fmt.Sprintf("\n%d 条 Codex 自动审批只计用量", c.Excluded)
+	}
 	hint += fmt.Sprintf("\n%d / %d 条用量记录已定价", c.Priced, c.Priced+c.Unpriced)
 	if c.Unpriced > 0 {
 		hint += fmt.Sprintf("，* 不含 %d 条未定价记录", c.Unpriced)

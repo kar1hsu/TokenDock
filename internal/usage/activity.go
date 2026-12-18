@@ -25,7 +25,7 @@ type Focus struct {
 // resolving message-vs-turn timing within each individual answer.
 type Metrics struct {
 	Rate
-	System                                SystemUsage // excluded from Counts
+	System                                SystemUsage // included in Counts
 	First, Last                           int64
 	DurationMS                            int64
 	BackgroundTokens                      int64 // included in Counts
@@ -190,6 +190,7 @@ func (b *ActivityBuilder) Add(session string, clock Boundary, sample Sample) {
 		}
 		if review {
 			x.System.add(sample.Counts, sample.Partial)
+			x.Totals = x.Totals.Plus(sample.Record.Totals())
 			return
 		}
 		sample.GenerationMS = 0
@@ -352,7 +353,10 @@ func (b *ActivityBuilder) Build() *Activity {
 		if s == nil {
 			// An approval can be imported before its parent. Account for
 			// it globally without inventing a user session or a question.
-			result.Total.System.add(part.System.Counts, part.System.Partial)
+			result.Total.combine(part)
+			tool := result.ByTool[key.tool]
+			tool.combine(part)
+			result.ByTool[key.tool] = tool
 			continue
 		}
 		part.Unassigned = part.Responses
@@ -377,11 +381,6 @@ func (b *ActivityBuilder) Build() *Activity {
 		part.combine(s.Metrics)
 		result.ByTool[s.Tool] = part
 		result.Sessions = append(result.Sessions, *s)
-	}
-	if codex, ok := result.ByTool[Codex]; ok {
-		// Include approvals without a known parent in the tool subtotal too.
-		codex.System = result.Total.System
-		result.ByTool[Codex] = codex
 	}
 	slices.SortFunc(result.Sessions, func(x, y Session) int {
 		if n := cmp.Compare(y.Last, x.Last); n != 0 {

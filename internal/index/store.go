@@ -19,6 +19,10 @@ import (
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS model_prices(
+ model TEXT PRIMARY KEY, input INTEGER NOT NULL, output INTEGER NOT NULL,
+ cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sources(
  tool TEXT PRIMARY KEY, enabled INTEGER NOT NULL, folder TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT 0
 );
@@ -64,6 +68,7 @@ CREATE TABLE IF NOT EXISTS events(
  model TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL,
  input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL,
  cache_write INTEGER NOT NULL, reasoning INTEGER NOT NULL, missing INTEGER NOT NULL, partial INTEGER NOT NULL,
+ fast INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(tool,file_id,event_id),
  FOREIGN KEY (tool,file_id) REFERENCES files(tool,file_id) ON DELETE CASCADE
 );
@@ -135,7 +140,7 @@ type Store struct {
 	home, salt string
 	reportMu   sync.Mutex
 	titles     map[usage.Tool]map[string]string // immutable per-source snapshots, in memory only
-	reports    *reportCache // only the single indexing worker refreshes this view
+	reports    *reportCache                     // only the single indexing worker refreshes this view
 }
 
 type Status struct {
@@ -213,9 +218,9 @@ func (s *Store) init() error {
 			return err
 		}
 	}
-	// Upgrade the optional clocks in place. Existing turn clocks use kind
+	// Upgrade clocks and the optional service tier in place. Existing turn clocks use kind
 	// zero, so even paused sources remain readable before the next scan.
-	for _, col := range [][2]string{{"turn_info", "first_ms"}, {"generation_times", "clock"}, {"generation_times", "first_ms"}} {
+	for _, col := range [][2]string{{"turn_info", "first_ms"}, {"generation_times", "clock"}, {"generation_times", "first_ms"}, {"events", "fast"}} {
 		var exists bool
 		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col[0], col[1]).Scan(&exists); err != nil {
 			return err

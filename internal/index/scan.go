@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,6 +27,9 @@ func groupingVersion(tool usage.Tool) int {
 }
 
 func parserVersion(tool usage.Tool, native bool) int {
+	if tool == usage.Codex {
+		return 7 // v6 plus per-response Fast tier
+	}
 	if tool == usage.Claude {
 		return 6 // v5 plus byte positions of explicit title records
 	}
@@ -210,12 +214,12 @@ func prefixSignature(f *os.File, size int64) (string, error) {
 }
 
 const putEvent = `INSERT INTO events
-(tool,file_id,event_id,turn_id,at,rank,legacy,model,project_id,project_name,input,output,cache_read,cache_write,reasoning,missing,partial)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+(tool,file_id,event_id,turn_id,at,rank,legacy,model,project_id,project_name,input,output,cache_read,cache_write,reasoning,missing,partial,fast)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(tool,file_id,event_id) DO UPDATE SET
  at=excluded.at,rank=excluded.rank,model=excluded.model,project_id=excluded.project_id,project_name=excluded.project_name,
  input=excluded.input,output=excluded.output,cache_read=excluded.cache_read,cache_write=excluded.cache_write,
- reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial
+ reasoning=excluded.reasoning,missing=excluded.missing,partial=excluded.partial,fast=excluded.fast
  WHERE (excluded.rank,excluded.at,excluded.output)>=(events.rank,events.at,events.output)`
 
 // Upgrade a clean single-thread rollout using its first header. Replaying
@@ -291,6 +295,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, n
 		}
 	}
 	clocksOnly := unchanged && prev.version == groupingVersion(tool) && prev.version < version
+	tierOnly := unchanged && tool == usage.Codex && prev.version == 6
 	titlesOnly := unchanged && tool == usage.Claude && prev.version == 5
 	resume := plain && prev.version == version && size > prev.size && prev.offset <= prev.size && prev.offset >= 0
 	parser := usage.Parser{Tool: item.root.Tool, Salt: s.salt, Cursor: usage.Cursor{Session: item.session}}
@@ -332,7 +337,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, n
 			return err
 		}
 	}
-	if !resume && !clocksOnly && !titlesOnly {
+	if !resume && !clocksOnly && !titlesOnly && !tierOnly {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM files WHERE tool=? AND file_id=?", tool, item.id); err != nil {
 			return err
 		}
@@ -350,6 +355,19 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, n
 		return err
 	}
 	defer group.Close()
+	var upgradeTier *sql.Stmt
+	if tool == usage.Codex && (tierOnly || clocksOnly) {
+		// Model and tier come from the same settings snapshot. Match the
+		// existing winner without replacing its counts, links or clocks.
+		upgradeTier, err = tx.PrepareContext(ctx, `UPDATE events SET fast=?1,model=COALESCE(NULLIF(?2,''),model)
+			WHERE tool='codex' AND file_id=?3 AND event_id=?4 AND rank=?5 AND at=?6
+			AND input=?7 AND output=?8 AND cache_read=?9 AND cache_write=?10
+			AND (fast<>?1 OR (?2<>'' AND model<>?2))`)
+		if err != nil {
+			return err
+		}
+		defer upgradeTier.Close()
+	}
 	var registered string
 	var notes Notes
 	trackTitles := tool == usage.Claude && primaryClaudeFile(item) && singleLink(f, info)
@@ -381,6 +399,15 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, n
 			default:
 				issues++
 			}
+			return nil
+		}
+		if upgradeTier != nil && e != nil {
+			if _, err := upgradeTier.ExecContext(ctx, e.Fast, e.Model, item.id, e.ID, e.Rank, e.At,
+				e.Input, e.Output, e.Read, e.Write); err != nil {
+				return err
+			}
+		}
+		if tierOnly {
 			return nil
 		}
 		if clocksOnly {
@@ -416,7 +443,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, n
 		}
 		if e != nil {
 			result, err := stmt.ExecContext(ctx, tool, item.id, e.ID, e.Turn, e.At, e.Rank, e.Legacy, e.Model, e.Project.ID, e.Project.Name,
-				e.Input, e.Output, e.Read, e.Write, e.Reason, e.Missing, e.Partial)
+				e.Input, e.Output, e.Read, e.Write, e.Reason, e.Missing, e.Partial, e.Fast)
 			if err != nil {
 				return err
 			}
@@ -440,7 +467,7 @@ func (s *Store) readFile(ctx context.Context, item candidate, prev *fileState, n
 	if err != nil {
 		return err
 	}
-	if clocksOnly || titlesOnly {
+	if clocksOnly || titlesOnly || tierOnly {
 		issues = prev.issues
 	} else if notes != (Notes{}) {
 		if _, err = tx.ExecContext(ctx, addNotes, tool, item.id, notes.ForkBases, notes.Resets, notes.NonUsage); err != nil {

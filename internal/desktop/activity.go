@@ -88,7 +88,7 @@ func (v *view) activityPage() {
 				if a := d.Activity; a != nil && a.Total.System.Total() > 0 {
 					ui.Column().Style(centered, s.Grow(1), s.Gap(10)).Children(func() {
 						word("暂无用户问答", 16, s.Semibold, ink)
-						word("仅有 Codex 自动审批记录，可在「模型」中查看系统后台用量。", 12, s.Regular, muted)
+						word("仅有 Codex 自动审批记录，可在「模型」中查看用量。", 12, s.Regular, muted)
 					})
 					return
 				}

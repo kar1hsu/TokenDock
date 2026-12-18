@@ -86,7 +86,6 @@ var (
 	eyeIcon      = glyph("M2 12Q12 -3 22 12Q12 27 2 12Z M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12")
 	exitIcon     = glyph("M12 2V12 M6 5.5A9 9 0 1 0 18 5.5")
 	lockIcon     = glyph("M5 10H19V21H5Z M8 10V7A4 4 0 0 1 16 7V10 M12 14V17")
-	reviewIcon   = glyph("M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z M8.5 11.5L11 14L15.5 9.5")
 	closeIcon    = glyph("M6 6L18 18M18 6L6 18")
 	checkIcon    = glyph("M4 12L9 17L20 6")
 	editIcon     = glyph("M4 16L17 3L21 7L8 20L3 21Z M14 6L18 10")

@@ -31,7 +31,7 @@ func BenchmarkActivityRefresh(b *testing.B) {
  WITH RECURSIVE q(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM q WHERE n<20)
  INSERT INTO turn_info(tool,file_id,turn_id,session_id,started,finished,duration) SELECT 'codex',file_id,file_id||'-t'||n,file_id||'-s',0,0,2500 FROM files CROSS JOIN q;
  WITH RECURSIVE r(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM r WHERE n<5)
- INSERT INTO events SELECT 'codex',file_id,turn_id||'-r'||n,turn_id,1797040800000-rowid*60000+n,0,0,'sample','local','Local',80,20,40,0,0,0,0 FROM turn_info CROSS JOIN r;
+ INSERT INTO events SELECT 'codex',file_id,turn_id||'-r'||n,turn_id,1797040800000-rowid*60000+n,0,0,'sample','local','Local',80,20,40,0,0,0,0,0 FROM turn_info CROSS JOIN r;
  INSERT INTO message_times SELECT 'codex',file_id,turn_id||'-m',turn_id,1797040800000-rowid*60000,1000,60,'sample','local','Local' FROM turn_info;
  `); err != nil {
 		b.Fatal(err)

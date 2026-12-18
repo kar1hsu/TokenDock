@@ -90,8 +90,8 @@ go run -tags mygo_nowebview ./cmd/tokendock
 - **[会话标题](docs/images/session-titles.png)** 在总览中显示。Codex、Claude Code 和 Antigravity 只使用工具提供的标题，缺失时显示工具名。改名不会改变统计或当前选择。
 - **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。仅有请求总耗时的回复单独统计。首字等待可在问答详情和托盘提示中查看。
 - **Token 总量**等于输入加输出。缓存读写已含在输入中，推理已含在输出中。缓存命中率按读取量占输入量的比例计算。
-- **系统后台**在「模型」页的用户合计下方单列 Codex 自动审批（`codex-auto-review`）。它不计入用户用量、排名或预估费用。展开可核对[包含审批的总量](docs/usage-sources.md#codex-审批与子任务)。
-- **预估费用**按每条响应实际记录的模型、缓存读写和上下文档位分别计价，再汇总为美元。未定价的记录仍计入 Token，部分金额标注 `*`。[离线价表](docs/pricing.md)用于比较 API 等价成本，实际扣费与套餐余额请以服务商账单为准。
+- **Codex 自动审批**（`codex-auto-review`）在[模型列表](docs/images/system-usage.png)中按用量排名，计入总量和缓存命中率。费用显示「不计价」，不会增加问答次数或影响生成速度。
+- **预估费用**按每条响应的模型、缓存读写、长上下文及可识别的 Codex Fast 档位计算。悬停可核对加价与定价覆盖，部分金额标注 `*`。在「模型 → [模型定价](docs/images/pricing.png)」可搜索、新增或修改[离线单价](docs/pricing.md)。实际扣费以服务商账单为准。
 
 ## 本地数据与隐私
 

@@ -235,15 +235,15 @@ func TestDashboardSizes(t *testing.T) {
 			}
 			snapshot(t, tc.name, tt.Image())
 			if tc.name == "models" {
-				tap(t, tt, "展开系统后台")
 				tt.MoveTo(ui.Point{})
 				tt.SetScale(2)
 				tt.Frame()
 				total := today(v.live.Peek())
-				if !tt.HasText(number(total.Total() + total.System.Total())) {
+				if !tt.HasText(number(total.Total())) {
 					t.Fatal("demo does not reconcile approval and user usage", tt.Texts())
 				}
 				snapshot(t, "system-usage", tt.Image())
+				tap(t, tt, "展开 "+usage.AutoReviewModel)
 			}
 			if tc.name == "trends" || tc.name == "overview" || tc.name == "projects" || tc.name == "history" {
 				tt.SetScale(2)

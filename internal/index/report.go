@@ -48,7 +48,7 @@ SELECT e.at,e.tool,e.model,COALESCE(NULLIF(e.project_id,''),p.project_id,''),
        e.input,e.output,e.cache_read,e.cache_write,e.reasoning,e.missing,e.partial,COALESCE(g.elapsed_ms,0),0,
        s.enabled,COALESCE(e.session_id,''),e.turn_id,COALESCE(e.started,0),COALESCE(e.finished,0),COALESCE(e.duration,0),
        CASE WHEN l.root_session='' THEN e.session_id ELSE COALESCE(l.root_session,p.root_session,'') END,COALESCE(l.root_turn,''),
-       COALESCE(g.clock,0),COALESCE(g.first_ms,0),COALESCE(e.first_ms,0)
+       COALESCE(g.clock,0),COALESCE(g.first_ms,0),COALESCE(e.first_ms,0),e.fast
 FROM eligible e
 JOIN sources s ON s.tool=e.tool
 LEFT JOIN links l ON e.tool='codex' AND l.turn_id=e.turn_id
@@ -67,7 +67,7 @@ UNION ALL
 SELECT m.at,m.tool,m.model,m.project_id,m.project_name,COALESCE(a.title,''),
        0,0,0,0,0,0,0,m.elapsed_ms,m.content_tokens,
        s.enabled,COALESCE(m.session_id,''),m.turn_id,COALESCE(m.started,0),COALESCE(m.finished,0),COALESCE(m.duration,0),
-       '','',0,0,COALESCE(m.first_ms,0)
+       '','',0,0,COALESCE(m.first_ms,0),0
 FROM messages m
 JOIN sources s ON s.tool=m.tool AND s.enabled=1
 LEFT JOIN aliases a ON a.id=m.project_id
@@ -92,6 +92,7 @@ func namedProject(project usage.Project, alias string) usage.Project {
 }
 
 type Reports struct {
+	Prices   usage.PriceBook
 	Activity *usage.Activity
 	Recent   []usage.Sample
 	Rows     []usage.Bucket
@@ -122,6 +123,7 @@ type timedSample struct {
 }
 
 type reportCache struct {
+	prices   usage.PriceBook
 	day      time.Time
 	activity usage.ActivityBuilder
 	origins  map[string]usage.Project
@@ -176,7 +178,7 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 		if err := rows.Scan(&v.At, &v.Tool, &v.Model, &v.Project.ID, &v.Project.Name, &alias,
 			&v.Input, &v.Output, &v.Read, &v.Write, &v.Reason, &v.Missing, &v.Partial, &v.GenerationMS, &v.MessageTokens,
 			&enabled, &session, &clock.Turn, &clock.Start, &clock.End, &clock.Duration, &clock.RootSession, &clock.RootTurn,
-			&v.Clock, &v.FirstMS, &clock.FirstMS); err != nil {
+			&v.Clock, &v.FirstMS, &clock.FirstMS, &v.Fast); err != nil {
 			return err
 		}
 		// Timing-only review samples were omitted by the query. Don't use
@@ -188,6 +190,7 @@ func (c *reportCache) read(ctx context.Context, tx *sql.Tx, now time.Time, chang
 		if v.Model == "" {
 			v.Model = "未知模型"
 		}
+		c.prices.Apply(&v.Record)
 		group := c.turns[clock.Turn]
 		if group == nil {
 			group = &turnSummary{tool: v.Tool, session: session}
@@ -232,7 +235,7 @@ func addBucket[K comparable](rows []usage.Bucket, indices map[K]int, k K, v usag
 
 // Freeze a new view without changing anything the UI may still be reading.
 func (c *reportCache) snapshot() Reports {
-	out := Reports{Activity: c.activity.Build()}
+	out := Reports{Activity: c.activity.Build(), Prices: c.prices}
 	for i := range out.Activity.Sessions {
 		s := &out.Activity.Sessions[i]
 		if home, ok := c.origins[s.ID]; ok {
@@ -324,7 +327,11 @@ func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
 		}
 	}
 	if changed == nil {
-		c = &reportCache{day: day}
+		prices, err := readPrices(ctx, tx)
+		if err != nil {
+			return Reports{}, err
+		}
+		c = &reportCache{day: day, prices: prices}
 	}
 	if err := c.read(ctx, tx, now, changed); err != nil {
 		return Reports{}, err

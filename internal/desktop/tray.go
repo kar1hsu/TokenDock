@@ -124,7 +124,7 @@ func (v *view) panel() {
 						if d.Regrouping() {
 							title, hint = "正在整理项目与会话", "完成后会自动显示统计"
 						} else if a != nil && a.Total.System.Total() > 0 {
-							title, hint = "暂无用户问答", "可在「模型」中查看系统后台用量"
+							title, hint = "暂无用户问答", "可在「模型」中查看自动审批用量"
 						}
 					}
 					word(title, 14, s.Semibold, ink)

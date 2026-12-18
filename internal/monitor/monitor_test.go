@@ -190,9 +190,19 @@ func TestWorkerLifecycle(t *testing.T) {
 	if listener.path != filepath.Dir(folder) {
 		t.Fatal("incorrect watch root")
 	}
+	// Saving a price updates even a previously unpriced model without
+	// a filesystem change. Confirm that the old snapshot stays immutable.
+	rates := usage.Prices{Input: 1000, Output: 5000}
+	w.Submit(Command{Action: SetPrice, Model: "demo", Price: rates})
+	priced := next(func(s *Snapshot) bool { return s.Prices["demo"] == rates })
+	if total(priced) != 4 || priced.Activity.Total.Cost.NanoUSD() != 16000 || priced.Rows[0].Cost != priced.Activity.Total.Cost || first.Rows[0].Cost.Unpriced != 1 {
+		t.Fatal("pricing did not refresh both views")
+	}
 	write(12)
 	listener.notify()
-	next(func(s *Snapshot) bool { return total(s) == 15 })
+	next(func(s *Snapshot) bool { return total(s) == 15 && s.Rows[0].Cost.NanoUSD() == 27000 })
+	w.Submit(Command{Action: ResetPrice, Model: "demo"})
+	next(func(s *Snapshot) bool { return len(s.Prices) == 0 && total(s) == 15 && s.Rows[0].Cost.Unpriced == 1 })
 	if total(first) != 4 || first.Recent[0].Total() != 4 {
 		t.Fatal("previous results mutated")
 	}

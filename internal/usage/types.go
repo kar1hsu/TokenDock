@@ -36,7 +36,7 @@ func (t Tool) Valid() bool { return t == Codex || t == Claude || t == Gravity }
 
 const AutoReviewModel = "codex-auto-review"
 
-// Only Codex's explicit approval model belongs to the system subtotal.
+// Only Codex's explicit approval model is excluded from pricing.
 // A parent thread, an unknown price or a similar name is not sufficient.
 func IsSystemReview(tool Tool, model string) bool {
 	return tool == Codex && (strings.EqualFold(model, AutoReviewModel) || strings.EqualFold(model, "openai/"+AutoReviewModel))
@@ -87,6 +87,8 @@ type Record struct {
 	Project Project
 	Counts
 	Partial bool
+	Fast    bool
+	custom  *Prices
 }
 
 // A set of records with the same ID represents one response. A modern Codex
@@ -100,6 +102,7 @@ type Event struct {
 
 type Cursor struct {
 	Session, Turn, Model string
+	Fast                 bool   `json:",omitempty"`
 	RootSession          string `json:",omitempty"` // only for linked Codex background threads
 	HasOrigin            bool   `json:",omitempty"`
 	Project              Project
@@ -169,7 +172,7 @@ func modelName(s string) string {
 }
 
 func (p *Parser) event(at int64, id string, counts Counts) *Event {
-	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts}, ID: id, Turn: p.group()}
+	return &Event{Record: Record{At: at, Tool: p.Tool, Model: p.Cursor.Model, Project: p.Cursor.Project, Counts: counts, Fast: p.Cursor.Fast}, ID: id, Turn: p.group()}
 }
 
 // Bucket groups historical usage by local hour. It never includes request
@@ -214,7 +217,7 @@ type Report struct {
 	Partial   bool
 }
 
-// SystemUsage stays outside user totals, pricing coverage and generation clocks.
+// SystemUsage tracks the subset included in totals but excluded from cost and generation clocks.
 type SystemUsage struct {
 	Counts
 	Partial bool
@@ -251,7 +254,6 @@ func (f Filter) Report(data []Bucket, now time.Time) Report {
 		}
 		if IsSystemReview(b.Tool, b.Model) {
 			r.System.add(b.Counts, b.Partial)
-			continue
 		}
 		r.Recorded[ix] = true
 		r.Slots[ix] = r.Slots[ix].Plus(b.Totals)

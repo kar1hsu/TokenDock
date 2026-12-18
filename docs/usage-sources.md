@@ -61,8 +61,8 @@
 
 - 优先根据 `parent_thread_id`、旧版 `source.subagent.thread_spawn.parent_thread_id` 或明确的后台线程类型识别子任务。使用共享的 `session_id` 定位主会话，缺失时采用已知父线程。独立分叉的 `forked_from_id`、同名项目或相近时间都不会单独触发合并。
 - 按 `root_turn_id` 查找主问答。普通子任务增加对应问答的用量和费用，用户仍只提了一问。总览和托盘的「其中后台」是用户总量的子集。生成速度只使用前台回复的计时。晚到的后台记录不会改变主问答的模型和排序。
-- 仅将 Codex 来源中明确标记为 [`codex-auto-review`](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/model-provider/src/provider.rs#L98-L100) 的响应归为「系统后台」。忽略大小写，兼容 `openai/` 前缀。该小计独立于用户总量、缓存命中率、速度、模型和项目排名及定价覆盖率。去重后的原始计数保留，旧索引无需重新导入。展开「系统后台」可核对用户合计加审批量。
-- 主问答未确认时，普通子任务暂时只归入会话和全局。系统审批只关联已存在的会话，找不到所属会话时保留在全局和日期报表的系统小计中。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
+- 仅将 Codex 来源中明确标记为 [`codex-auto-review`](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/model-provider/src/provider.rs#L98-L100) 的响应识别为自动审批。忽略大小写，兼容 `openai/` 前缀。审批计入总量、缓存命中率和模型、项目排名，可按模型筛选并展开趋势。审批不参与定价覆盖率和费用估算，不产生独立问题或生成速度样本。
+- 主问答未确认时，普通子任务暂时只归入会话和全局。系统审批只关联已存在的会话，找不到所属会话时计入全局、工具和日期报表的总量。补齐关联后自动更新。重复副本可提供同一线程、同一轮次缺少的关联信息，响应本身仍只计一次。
 
 [OpenAI 的说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)明确了使用 ChatGPT 账号登录时自动审批免费且不占套餐额度。TokenDock 不读取登录状态，分类只依据来源和明确的模型标识。[Claude Code 的审批](https://code.claude.com/docs/en/permission-modes)可以使用普通模型，企业版和 API 等场景的分类请求会计入用量。[Antigravity 的 Auto 模式](https://antigravity.google/docs/permissions/)也能自动评估命令。对这两种来源保留已有的可核算记录，不按模型名或后台身份推断费用减免。
 
@@ -194,7 +194,7 @@ Codex 的独立消息计时按消息完成时间归入速度图。Antigravity �
 
 ## 核算样例
 
-[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个普通后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。另一组测试先导入审批与归档，再导入 120 个用户 Token 并追加审批。用户合计保持 120，系统小计从 1,020 增至 3,040。
+[后台归组测试](../internal/index/links_test.go)用 6 个主问答、5 个普通后台线程和 1 份重复归档验证归属。每个主问答使用 120 个 Token，38 条后台响应各使用 30 个 Token。结果为 1 个会话、6 次问答、共 1,860 个 Token，其中后台 1,140 个。另一组测试先导入审批与归档，再导入 120 个用户 Token 并追加审批。审批量从 1,020 增至 3,040，合计从 1,140 增至 3,160，参与估价的用量保持 120。
 
 下列均为合成样例。对应测试覆盖[会话与问答](../internal/index/activity_test.go)、[增量与全量对照](../internal/index/report_test.go)、[跨窗口选择](../internal/desktop/activity_test.go)、[滚动保持](../internal/desktop/scroll_test.go)、[解析](../internal/usage/parse_test.go)、[索引](../internal/index/scan_test.go)、[增量核算](../internal/index/accounting_test.go)、[固定分钟](../internal/usage/rate_test.go)、[回复计时](../internal/usage/message_test.go)、[计时补读与去重](../internal/index/messages_test.go)、[断点恢复](../internal/index/recent_test.go)、[按日连续绘图](../internal/desktop/trend_test.go)与[分档计价](../internal/usage/pricing_test.go)。
 

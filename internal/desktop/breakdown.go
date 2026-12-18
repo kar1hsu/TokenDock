@@ -190,8 +190,8 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 		if k.empty {
 			v.tabs[page].resetRows()
 			ui.Dynamic(func() {
-				if state := data.Get(); state != nil {
-					v.emptyReport(state, v.tabs[page])
+				if d := v.current(); d != nil {
+					v.emptyReport(d, v.tabs[page])
 				} else {
 					ui.Text("正在打开本地索引…").Style(caption)
 				}
@@ -230,70 +230,12 @@ func (v *view) rankings(page int, data *ui.Memo[*statsReport]) {
 					cur := state.rates.Current()
 					total = &cur
 				}
-				separate := page == models && state.totals.System.Total() > 0
-				if separate {
-					label = "用户合计"
-				}
 				ui.Row().Style(tableStyle, s.Height(52), s.Hover(s.Background(paper))).Children(func() {
 					word(label, 13, s.Semibold, ink).Style(equal)
 					tableCounts(state.totals.Totals, state.totals.Total(), bodyText, total)
 					ui.Box().Style(s.Width(13))
 				})
-				if separate {
-					systemSummary(state.totals, tab.systemOpen)
-				}
 			})
-		})
-	})
-}
-
-// The approval subtotal has no share of user usage. Keep it after the
-// denominator and outside the sortable, filterable list of models.
-func systemSummary(r usage.Report, open *ui.Signal[bool]) {
-	c := r.System
-	reveal := false
-	card := ui.Column().Label("系统后台明细").Style(s.MarginTop(10), s.NoShrink(true), s.Background(canvas), s.Radius(10))
-	card.Children(func() {
-		ui.DynamicOn(open.Get, func(expanded bool) {
-			label, arrow := "展开系统后台", chevron
-			if expanded {
-				label, arrow = "收起系统后台", expandedIcon
-			}
-			ui.ButtonBase().Label(label).Style(row, s.Height(46), s.Gap(10), s.PaddingX(12), s.Radius(10),
-				s.TextColor(muted), s.Hover(s.Background(ink.Alpha(.035)))).OnClick(func() {
-				reveal = !expanded
-				open.Set(!expanded)
-			}).Children(func() {
-				icon(reviewIcon, 18)
-				word("系统后台", 13, s.Medium, bodyText)
-				word("Codex 自动审批", 12, s.Regular, muted)
-				ui.Spacer()
-				word("未计入合计", 12, s.Regular, muted)
-				word(breakdown(c.Total(), c.Partial, number)+" tok", 13, s.Semibold, bodyText).Style(num)
-				icon(arrow, 13)
-			})
-			if !expanded {
-				return
-			}
-			ui.Box().Style(line, s.MarginX(14))
-			ui.Row().Style(row, s.Padding(13, 14, 15, 14)).Children(func() {
-				for _, item := range []struct{ label, value string }{
-					{"审批模型", usage.AutoReviewModel},
-					{"输入", number(c.Input)},
-					{"输出", breakdown(c.Output, c.Partial, number)},
-					{"缓存命中率", cacheRate(c.Counts)},
-					{"含系统后台的总量", breakdown(r.Total()+c.Total(), r.Partial || c.Partial, number)},
-				} {
-					ui.Column().Style(equal, s.Gap(4)).Children(func() {
-						word(item.label, 11, s.Regular, muted)
-						word(item.value, 13, s.Medium, bodyText).Style(num).Tooltip(item.value)
-					})
-				}
-			})
-			if reveal {
-				reveal = false
-				card.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
-			}
 		})
 	})
 }
