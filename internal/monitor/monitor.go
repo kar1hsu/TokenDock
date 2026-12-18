@@ -280,7 +280,7 @@ func (w *Worker) scan(parent context.Context, manual bool) {
 			return
 		}
 		src.Progress, src.Busy, src.Failed = progress, false, err != nil
-		if progress.Changed > 0 {
+		if progress.Changed > 0 || progress.TitlesChanged {
 			dirty = true
 		}
 		if st, err := w.db.Status(ctx, tool); err == nil {

@@ -27,10 +27,21 @@ func (v *view) activityPage() {
 				ui.Row().Style(row, s.NoShrink(true), s.Height(90), s.When(compact, s.Height(78))).Children(func() {
 					ui.Dynamic(func() {
 						x := c.selection.Get()
-						title := focusTitle(x, c.book.Get())
+						book := c.book.Get()
 						ui.Column().Style(equal, s.Gap(6)).Children(func() {
-							word(title, 21, s.Semibold, ink).Style(s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(title)
-							sub := selectionDetail(x, c.book.Get())
+							sub := selectionDetail(x, book)
+							if x.Session != nil && x.Session.Title != "" && (x.Scope == usage.Conversation || x.Answer != nil) {
+								// Keep the answer number visible even for long titles.
+								suffix := questionSuffix(x)
+								sub = focusProject(x.Session, book) + "   ·   " + sub
+								ui.Row().Style(row, s.Gap(0), s.Width(s.Fill)).Children(func() {
+									word(x.Session.Title, 21, s.Semibold, ink).Style(s.MinWidth(0), s.Shrink(1), s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(x.Session.Title)
+									word(suffix, 21, s.Semibold, ink).Style(s.NoShrink(true), s.LetterSpacing(-.5), s.When(compact, s.FontSize(18)))
+								})
+							} else {
+								title := focusTitle(x, book)
+								word(title, 21, s.Semibold, ink).Style(s.LetterSpacing(-.5), s.When(compact, s.FontSize(18))).Tooltip(title)
+							}
 							word(sub, 12, s.Regular, muted).Tooltip(sub)
 						})
 					})

@@ -87,6 +87,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 | <img src="internal/desktop/icons/antigravity.png" width="20" alt=""> **Google Antigravity** App、IDE 与 CLI | 本地 transcript 中已完成且用量明确的模型步骤 | 使用默认目录时自动匹配本机流式时长，估算生成速度和首字等待 |
 
 - **跨工具项目**按完整工作目录分组。Antigravity 的主会话会和同目录的 Codex、Claude Code 会话一起显示，已确认的子任务用量归入父会话。同名目录有独立短码，设置相同的[项目别名](docs/guide.md#按项目会话和问答查看)即可合并统计。
+- **[会话标题](docs/images/session-titles.png)** 在总览中显示。Codex、Claude Code 和 Antigravity 只使用工具提供的标题，缺失时显示工具名。改名不会改变统计或当前选择。
 - **生成速度**按可计时的输出 Token 与对应生成时长计算，单位为 `tok/s`。可在详情中核对[计时覆盖与估算条件](docs/usage-sources.md#速度口径)。仅有请求总耗时的回复单独统计。首字等待可在问答详情和托盘提示中查看。
 - **Token 总量**等于输入加输出。缓存读写已含在输入中，推理已含在输出中。缓存命中率按读取量占输入量的比例计算。
 - **系统后台**在「模型」页的用户合计下方单列 Codex 自动审批（`codex-auto-review`）。它不计入用户用量、排名或预估费用。展开可核对[包含审批的总量](docs/usage-sources.md#codex-审批与子任务)。
@@ -94,7 +95,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## 本地数据与隐私
 
-各来源初始关闭。选择 Antigravity 的默认目录后，程序只读日志和已匹配会话的工作区、父会话及计时元数据。可在[来源页](docs/images/native-enabled.png)分别关闭「关联项目」和「原生计时」。使用「选目录」仅授权所选日志文件夹。**无需登录、API Key、代理或 Hook**。应用不修改 AI 客户端，不上传数据，也不将对话正文写入索引。
+各来源初始关闭。使用默认目录时，Codex 会匹配本地标题索引，Antigravity 会匹配工作区、父会话、标题和计时。可在[来源页](docs/images/native-enabled.png)分别关闭「关联项目」和「原生计时」。「选目录」只授权所选日志文件夹。Claude Code 在授权日志中识别专用标题记录。标题只在内存中显示，不从首条提问、对话摘要或消息预览取名。**无需登录、API Key、代理或 Hook**。程序不修改 AI 客户端，不上传数据，也不将标题和对话正文写入索引。
 
 会话日志本身可能包含代码和对话。本地 SQLite 索引保存用量、计时、项目名、授权目录和加盐后的标识摘要，受系统文件权限保护，未单独加密。暂停会保留历史统计，清除会移除授权及对应索引，原始日志保持不变。启用前请确认服务条款与组织政策允许处理相关记录。[查看目录和权限边界](docs/guide.md#本机数据与权限)
 

@@ -193,8 +193,15 @@ func focusTitle(x usage.Selection, book *usage.Activity) string {
 	if x.Session == nil {
 		return "等待回答"
 	}
-	title := sessionTitle(x.Session)
-	home := x.Session.Home
+	if x.Scope != usage.Conversation && x.Answer == nil {
+		return "缺少问答标识"
+	}
+	return focusProject(x.Session, book) + questionSuffix(x)
+}
+
+func focusProject(session *usage.Session, book *usage.Activity) string {
+	title := sessionTitle(session)
+	home := session.Home
 	if book != nil && home.ID != "unknown" {
 		for i := range book.Sessions {
 			other := book.Sessions[i].Home
@@ -204,13 +211,14 @@ func focusTitle(x usage.Selection, book *usage.Activity) string {
 			}
 		}
 	}
+	return title
+}
+
+func questionSuffix(x usage.Selection) string {
 	if x.Scope == usage.Conversation {
-		return fmt.Sprintf("%s · %d 次问答", title, x.Session.Questions)
+		return fmt.Sprintf(" · %d 次问答", x.Session.Questions)
 	}
-	if x.Answer == nil {
-		return "缺少问答标识"
-	}
-	return fmt.Sprintf("%s · 第 %d 问", title, x.Number)
+	return fmt.Sprintf(" · 第 %d 问", x.Number)
 }
 
 // Example activity uses the same fictional token counts as the trend page.

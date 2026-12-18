@@ -46,20 +46,22 @@ func (s *Store) workspaceSessions(ctx context.Context) (map[string]workspaceSess
 	return out, rows.Err()
 }
 
-// Look up only IDs already seen in a granted transcript. Do not select
-// titles, summaries, prompt data or any fields from the project configs.
-func (s *Store) workspaceCatalog(ctx context.Context, variant string, keys map[string]string) (map[string]workspaceLink, error) {
+// Look up only IDs already seen in a granted transcript. The optional
+// title is independent of workspace validity. Never select summaries.
+func (s *Store) workspaceCatalog(ctx context.Context, variant string, keys, titles map[string]string) (map[string]workspaceLink, error) {
 	path := filepath.Join(s.home, ".gemini", variant, "conversation_summaries.db")
 	info, wal, err := nativeFiles(path, true)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]workspaceLink)
+	names := make(map[string]string)
 	err = readNativeDB(ctx, path, info, wal, func(ctx context.Context, db *sql.DB) error {
-		var table, parent bool
+		var table, parent, title bool
 		if err := db.QueryRowContext(ctx, `SELECT
 			EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name='conversation_summaries' AND type='table'),
-			EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name='parent_conversation_id')`).Scan(&table, &parent); err != nil {
+			EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name='parent_conversation_id'),
+			EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name='title')`).Scan(&table, &parent, &title); err != nil {
 			return err
 		}
 		if !table {
@@ -69,22 +71,29 @@ func (s *Store) workspaceCatalog(ctx context.Context, variant string, keys map[s
 		if parent {
 			column = `CASE WHEN typeof(parent_conversation_id)='text' AND length(CAST(parent_conversation_id AS blob))<=128 THEN parent_conversation_id ELSE '' END`
 		}
+		label := "''"
+		if title {
+			label = `CASE WHEN typeof(title)='text' AND length(CAST(title AS blob)) BETWEEN 1 AND 4096 THEN title ELSE '' END`
+		}
 		// A duplicate key or unsupported workspace encoding isn't evidence.
 		query, err := db.PrepareContext(ctx, `SELECT CASE WHEN typeof(workspace_uris)='text'
-			AND length(CAST(workspace_uris AS blob)) BETWEEN 2 AND 65536 THEN workspace_uris ELSE '' END,`+column+`
+			AND length(CAST(workspace_uris AS blob)) BETWEEN 2 AND 65536 THEN workspace_uris ELSE '' END,`+column+","+label+`
 			FROM main.conversation_summaries WHERE conversation_id=? GROUP BY conversation_id HAVING COUNT(*)=1`)
 		if err != nil {
 			return err
 		}
 		defer query.Close()
 		for raw, key := range keys {
-			var roots, parentID string
-			err := query.QueryRowContext(ctx, raw).Scan(&roots, &parentID)
+			var roots, parentID, name string
+			err := query.QueryRowContext(ctx, raw).Scan(&roots, &parentID, &name)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return err
+			}
+			if name = displayTitle(name); name != "" {
+				names[key] = name
 			}
 			project := usage.WorkspaceProject(s.salt, roots)
 			if project.ID != "" {
@@ -96,6 +105,7 @@ func (s *Store) workspaceCatalog(ctx context.Context, variant string, keys map[s
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(titles, names)
 	return out, nil
 }
 
@@ -141,7 +151,7 @@ func (s *Store) storedLinks(ctx context.Context) (map[string]workspaceLink, erro
 
 // The catalog and transcripts are updated separately. Reconcile even when
 // no transcript changed, without replaying or editing an accounting row.
-func (s *Store) syncProjects(ctx context.Context, files []candidate) (bool, error) {
+func (s *Store) syncProjects(ctx context.Context, files []candidate, titles map[string]string) (bool, error) {
 	sessions, err := s.workspaceSessions(ctx)
 	if err != nil {
 		return false, err
@@ -167,7 +177,7 @@ func (s *Store) syncProjects(ctx context.Context, files []candidate) (bool, erro
 		clients[variant][raw] = item.session
 	}
 	for variant, keys := range clients {
-		found, err := s.workspaceCatalog(ctx, variant, keys)
+		found, err := s.workspaceCatalog(ctx, variant, keys, titles)
 		if err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()

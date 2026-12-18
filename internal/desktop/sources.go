@@ -120,11 +120,11 @@ func (v *view) sourcePage() {
 			ui.Box().Style(s.TextColor(bodyText), s.PaddingTop(1)).Children(func() { icon(lockIcon, 18) })
 			ui.Column().Style(grow, s.Gap(7)).Children(func() {
 				word("仅限本机", 14, s.Semibold, ink)
-				ui.Text("只读提取计时、模型、项目和用量。会话与问答标识只保存加盐摘要，不保存对话正文。无需登录，不上传数据，也不修改 AI 工具。").Style(caption, s.LineHeight(1.55))
+				ui.Text("会话名称只用工具提供的标题，仅在内存中显示，不从对话正文取名。会话与问答标识只保存加盐摘要。无需登录，不上传数据，不修改 AI 工具。").Style(caption, s.LineHeight(1.55))
 				ui.Text("开启前请确认服务条款和组织政策允许。暂停会保留统计，清除会撤销授权并移除本地索引，原始日志保持不变。").Style(caption, s.LineHeight(1.55))
 			})
 		})
-		ui.Text("“开启”使用默认路径。“选目录”仅授权选中的 sessions、archived_sessions、projects 或 brain 文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
+		ui.Text("“开启”使用默认路径，包括 Codex 的本地会话标题索引。“选目录”仅授权所选日志文件夹。").Style(caption, s.LineHeight(1.6), s.Padding(13, 3))
 	})
 }
 
@@ -147,7 +147,7 @@ func (v *view) sourceRow(tool usage.Tool, src monitor.Source, confirm *ui.Signal
 			word(path, 12, s.Regular, muted).Tooltip(path)
 			if tool == usage.Gravity && !src.Authorized {
 				word("默认关联项目并开启原生计时，只读本机数据，可分别关闭。", 11, s.Regular, muted).
-					Tooltip("仅为已匹配的会话读取同级 conversation_summaries.db 中的工作区和父会话，以及 conversations 中的回复计时。选目录只读日志。")
+					Tooltip("仅为已匹配的会话读取同级 conversation_summaries.db 中的工作区、父会话和标题，以及 conversations 中的回复计时。选目录只读日志。")
 			}
 			if src.Authorized {
 				hint := fmt.Sprintf("%d 个日志文件", src.Files)
@@ -224,7 +224,7 @@ func (v *view) gravityOptions(src monitor.Source) {
 			if src.LinkedTasks > 0 {
 				n += fmt.Sprintf(" · %d 个子任务", src.LinkedTasks)
 			}
-			option("关联项目", "只读匹配 conversation_summaries.db 中的工作区和父会话。同一目录归到一个项目，子任务用量计入父会话。关闭后保留用量和计时。",
+			option("关联项目", "只读匹配 conversation_summaries.db 中的工作区、父会话和标题。关闭后隐藏标题，保留用量和计时。",
 				n, src.ProjectLinks, monitor.EnableProjectLinks, monitor.DisableProjectLinks)
 		})
 		ui.Row().Style(row, s.Gap(8)).Children(func() {

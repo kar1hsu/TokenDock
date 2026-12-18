@@ -1,6 +1,6 @@
 # TokenDock 本地数据来源与统计口径
 
-本页记录 [TokenDock](../README.md) 0.4.1 的本地采集规则。列出的目录供用户选择，格式依据公开资料和本地元数据核对，用合成数据验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
+本页记录 [TokenDock](../README.md) 开发分支的本地采集规则。列出的目录供用户选择，格式依据公开资料和本地元数据核对，用合成数据验证。下文的 `~` 指当前用户的主目录，Windows 通常为 `%USERPROFILE%`。自定义目录需要单独授权。
 
 ## 统一统计口径
 
@@ -24,6 +24,18 @@
 
 无法取得会话标识时，Codex 和 Claude Code 使用日志文件名的本机加盐摘要作备用标识。缺少可靠问答边界的记录只计入会话和全局合计，页面单列未归属数量。逐问对比每组最多 8 问，切换组别只改变图中显示的问答。清除来源会移除相关会话和问答，解除对它们的固定选择。
 
+### 会话标题
+
+标题只用于总览显示。标题相同的会话仍按各自的标识分别统计。标题缺失或无法核对时显示工具名。标题不写入 TokenDock 索引，也不参与项目归组、问答划分、速度或费用计算。
+
+| 来源 | 允许用于命名的字段 |
+| --- | --- |
+| Codex | 默认目录下按会话 ID 匹配 `session_index.jsonl` 中最后一条 `thread_name`。缺少时尝试只读查询 `state_5.sqlite` 的 `threads.title`。自选目录不访问这两个文件。 |
+| Claude Code（含 CLI） | 只识别主会话日志里 `custom-title` 记录的 `customTitle` 和 `ai-title` 记录的 `aiTitle`。优先使用最近的手动标题，再用自动标题。增量游标只记录标题所在的字节位置和长度，重启后定位并重新核对记录。 |
+| Antigravity | 默认目录开启「关联项目」时，在当前客户端内按已匹配的会话读取 `conversation_summaries.title`。关闭关联或选用自定义目录后不读取标题。 |
+
+提取标题时跳过消息正文、摘要和预览。工具提供的标题本身仍可能包含提问中的文字。程序只在本机使用标题，来源暂停或清除后移除对应的内存缓存。
+
 ### 项目与会话
 
 总览按**项目 → 会话 → 问答（模型）**浏览。参考 [CC Switch 的项目分组](https://github.com/farion1231/cc-switch/blob/fe60b3a3e416a7bfe624d1312fff8b90ef40726e/src/components/sessions/utils.ts#L218-L281)，同一工作目录下的不同工具可以放在一组。项目和组内会话都按最近活动排序，「未归属项目」排在最后。相同文件夹名、不同目录仍分组展示。Windows 盘符路径忽略大小写和分隔符差异。已有项目别名也用于导航。
@@ -37,7 +49,7 @@
 ### Antigravity 项目关联
 
 - 启用默认来源时，「关联项目」和「原生计时」默认开启，可在[来源页](images/native-enabled.png)独立切换。用户指定单个 `brain` 目录时只读取该文件夹下的会话日志。暂停来源会停止两项读取。
-- [关联逻辑](../internal/index/gravity_projects.go)只查询本客户端已经收录用量的会话。按 `conversation_id` 在 `brain` 同级的 `conversation_summaries.db` 中匹配 `workspace_uris` 和可选的 `parent_conversation_id`。不查询标题、摘要或对话内容。只有唯一、有效的本机文件 URI 能用于补全项目。多个工作区、远端地址、重复键或与日志冲突的目录不会用于归组。
+- [关联逻辑](../internal/index/gravity_projects.go)只查询本客户端已经收录用量的会话。按 `conversation_id` 在 `brain` 同级的 `conversation_summaries.db` 中匹配 `workspace_uris` 和可选的 `parent_conversation_id`。存在标题字段时同时读取该字段，跳过摘要和对话内容。只有唯一、有效的本机文件 URI 能用于补全项目。多个工作区、远端地址、重复键或与日志冲突的目录不会用于归组。
 - 同一个完整目录下的不同工具共用项目标识。不同目录即使名称相同、属于同一个客户端项目，也会分组并显示本机短码。用户可在「项目 → 项目别名」把两个目录设置为同名，合并统计。关闭关联会移除派生关系，重新开启后可复用别名。
 - 有独立提问的会话保留单独入口。没有提问的子任务只有在同一客户端、同一目录内能沿明确的父子关系找到主会话时才合并。父记录不存在、关联成环或层级超过 32 层时保留单独入口。缺少主问答标识的子任务只贡献会话用量和费用，不参与前台测速，不按时间猜测所属问答。
 - [回归示例](../internal/index/gravity_projects_test.go)中，同一目录有 3 个 Codex 会话、2 个 Antigravity 主会话和 5 个子任务，总览列出 5 个会话。关联前后的总用量和预估费用一致。源记录未发生变化时，补齐或撤销工作区也能更新显示。
@@ -171,7 +183,7 @@ Codex 的独立消息计时按消息完成时间归入速度图。Antigravity �
 - 三个客户端分别匹配 `brain/<会话>/.system_generated/logs/` 下的 `transcript.jsonl` 与 `transcript_full.jsonl`。仅参考官方文档中的[路径定义](https://antigravity.google/docs/hooks/?tab=ide)和[日志格式变动](https://antigravity.google/docs/changelog/)，不注册 Hook。按客户端目录、会话和 `step_index` 去重，同一步两份日志只取一份。当前识别状态为 `DONE` 且有明确输入和输出的 `PLANNER_RESPONSE` 和 `CHECKPOINT` 步骤。缺少目录时按[项目关联规则](#antigravity-项目关联)补全，缺少模型时显示「未知模型」。
 - [社区公开的脱敏样例](https://github.com/google-antigravity/antigravity-cli/issues/1533)包含已完成的 `PLANNER_RESPONSE` 步骤。部分版本的[本地记录](https://github.com/yetone/magpie/blob/main/internal/sessions/calls_agy.go)将新输入和缓存读取分列，此时两者相加得到输入总量。只有能确认语义的格式才采用这条公式，不能仅凭字段名判断。
 - [官方 CLI 结构化输出](https://antigravity.google/docs/cli/headless/)的示例有独立的 `total_tokens`。若以后支持用户自行保存的这类文件，按其字段定义单独解析，同次调用的步骤与最终汇总不能相加。TokenDock 不启动 CLI，也不轮询[额度查询](https://antigravity.google/docs/cli/commands/usage/)。
-- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“没有可核算的用量”。本机数据库匹配仅补充项目、父会话和计时，不通过数据库或语言服务器补用量。
+- [官方仓库协作者的说明](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)指出，被动读取已有会话文件可留在本机，内部日志格式没有稳定性承诺。仅有上下文占用、积分、额度百分比或无 Token 字段时，显示“没有可核算的用量”。本机数据库匹配仅补充项目、父会话、标题和计时，不通过数据库或语言服务器补用量。
 
 ## 授权、归属与增量更新
 

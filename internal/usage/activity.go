@@ -41,9 +41,10 @@ type Answer struct {
 }
 
 type Session struct {
-	ID   string
-	Tool Tool
-	Home Project // single navigation group, independent of per-event attribution
+	ID    string
+	Title string `json:"-"` // optional display metadata, never an identity or grouping key
+	Tool  Tool
+	Home  Project // single navigation group, independent of per-event attribution
 	Metrics
 	Answers           []Answer // newest activity first
 	BackgroundThreads int

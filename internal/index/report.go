@@ -333,6 +333,10 @@ func (s *Store) Reports(ctx context.Context, now time.Time) (Reports, error) {
 		return Reports{}, err
 	}
 	out := c.snapshot()
+	for i := range out.Activity.Sessions {
+		session := &out.Activity.Sessions[i]
+		session.Title = s.titles[session.Tool][strings.TrimPrefix(session.ID, string(session.Tool)+"/")]
+	}
 	if err = tx.Commit(); err != nil {
 		return Reports{}, err
 	}

@@ -60,8 +60,8 @@ func TestNativeSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = catalog.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT);
-		INSERT INTO conversation_summaries VALUES('synthetic','["file:///workspace/Studio"]')`)
+	_, err = catalog.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT,title TEXT);
+		INSERT INTO conversation_summaries VALUES('synthetic','["file:///workspace/Studio"]','交互设计')`)
 	if err != nil {
 		catalog.Close()
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestNativeSmoke(t *testing.T) {
 		title, _ := scopedTrayText(snap, d.v.focus.Peek())
 		return d.v.page.Peek() == trends && title == (menuSpeed{total: "108"}) &&
 			grant.NativeTiming && grant.ProjectLinks && grant.LinkedSessions == 1 &&
-			len(snap.Activity.Sessions) == 1 && snap.Activity.Sessions[0].Home.Name == "Studio"
+			len(snap.Activity.Sessions) == 1 && snap.Activity.Sessions[0].Home.Name == "Studio" && snap.Activity.Sessions[0].Title == "交互设计"
 	})
 	if runtime.GOOS == "darwin" {
 		waitFor("single speed takes less space", func() bool {
@@ -214,13 +214,13 @@ func TestNativeSmoke(t *testing.T) {
 		grant := snap.Sources[usage.Gravity]
 		return grant.NativeTiming && !grant.ProjectLinks && snap.Activity != nil && len(snap.Activity.Sessions) == 2 &&
 			snap.Activity.ByTool[usage.Gravity].Total() == 216 &&
-			snap.Activity.Sessions[1].Home.ID == "unknown"
+			snap.Activity.Sessions[1].Home.ID == "unknown" && snap.Activity.Sessions[1].Title == ""
 	})
 	d.worker.Submit(monitor.Command{Action: monitor.EnableProjectLinks, Tool: usage.Gravity})
 	waitFor("restoring project links regroups existing usage", func() bool {
 		snap := d.v.live.Peek()
 		return snap.Sources[usage.Gravity].LinkedSessions == 1 && snap.Activity != nil &&
-			len(snap.Activity.Sessions) == 2 && snap.Activity.Sessions[1].Home.Name == "Studio"
+			len(snap.Activity.Sessions) == 2 && snap.Activity.Sessions[1].Home.Name == "Studio" && snap.Activity.Sessions[1].Title == "交互设计"
 	})
 	mygo.RunOnMain(func() { d.show(overview) })
 	waitFor("dashboard reopened and flyout closed", func() bool { return d.pop == nil && d.win.IsVisible() && d.v.page.Peek() == overview })

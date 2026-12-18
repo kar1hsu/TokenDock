@@ -77,6 +77,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 | Google Antigravity App, IDE and CLI | Completed model steps with explicit usage in local transcripts | Default locations enable matching native stream durations and first-token latency. |
 
 - **Projects across tools** group sessions by full working directory. Antigravity subtask usage rolls up to the verified parent session. [Local short codes](docs/images/workspace-overview.png) distinguish folders with the same name. Give them the same project alias to combine their totals.
+- **[Session titles](docs/images/session-titles.png)** appear in the overview for Codex, Claude Code and Antigravity. If a title is missing, the tool name stays visible. Renaming a session preserves its selection and totals.
 - **Generation speed** uses timed output tokens divided by their combined generation time. An unavailable reading appears as `—`. Missing timing never reduces token totals. Response throughput includes the initial wait and is tracked separately. Hover over the speed to see available first-token latency.
 - **Token totals** include input and output once. Cache reads and writes belong to input. Reasoning belongs to output. Cache reuse is the share of input tokens read from cache.
 - **Estimated USD cost** is calculated per response using the recorded model, input, cache reads, cache writes, output and applicable context tier. Unpriced responses keep their tokens. An asterisk flags a partial estimate. The [bundled rates](internal/usage/pricing.go) use short-lived cache write prices when applicable. Subscription charges and remaining quota cannot be inferred from this figure.
@@ -85,7 +86,7 @@ go run -tags mygo_nowebview ./cmd/tokendock
 
 ## Privacy
 
-All sources start disabled. Enabling Antigravity at its default location includes read-only access to the workspace, parent conversation and timing metadata of matched sessions. You can turn off [project matching and native timing](docs/images/native-enabled.png) independently. Choosing a custom folder limits access to logs inside that folder. TokenDock requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores conversation text in its index.
+All sources start disabled. Default locations include the Codex title index and Antigravity workspace, parent session, title and timing metadata. You can turn off [project matching and native timing](docs/images/native-enabled.png) independently. Choosing a folder limits access to logs inside it. Claude Code titles come from dedicated records in those logs. Titles stay in memory. TokenDock never uses prompts, summaries or message previews to name sessions. It requires no login, API key, proxy or hooks. It never changes your AI tools, uploads usage data or stores titles or conversation text in its index.
 
 The local SQLite index includes usage, timing, model and project names, approved directories and salted identifier digests. It relies on OS file permissions and has no additional encryption. Pausing retains history. Clearing a source removes its authorization and derived data while leaving original logs intact. Check your provider terms and organization policy before enabling a source.
 

@@ -134,6 +134,7 @@ type Store struct {
 	db         *sql.DB
 	home, salt string
 	reportMu   sync.Mutex
+	titles     map[usage.Tool]map[string]string // immutable per-source snapshots, in memory only
 	reports    *reportCache // only the single indexing worker refreshes this view
 }
 
@@ -287,6 +288,9 @@ func (s *Store) Enable(ctx context.Context, tool usage.Tool, folder string) erro
 
 func (s *Store) Pause(ctx context.Context, t usage.Tool) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE sources SET enabled=0 WHERE tool=?", t)
+	if err == nil {
+		s.setTitles(t, nil)
+	}
 	return err
 }
 
@@ -306,6 +310,7 @@ func (s *Store) Clear(ctx context.Context, t usage.Tool) error {
 		return err
 	}
 	s.reportMu.Lock()
+	delete(s.titles, t)
 	s.reports = nil
 	s.reportMu.Unlock()
 	_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")

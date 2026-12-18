@@ -11,8 +11,7 @@ import (
 	"github.com/kar1hsu/TokenDock/internal/usage"
 )
 
-// No conversation titles or prompt text are needed. A short local code
-// only disambiguates sessions with the same tool, project and minute.
+// Display labels never replace the stable ID used for grouping or selection.
 type sessionRow struct {
 	*usage.Session
 	tag string
@@ -27,20 +26,20 @@ func sessionRows(a *usage.Activity) []sessionRow {
 		return nil
 	}
 	type label struct {
-		tool    usage.Tool
-		project string
-		minute  int64
+		tool           usage.Tool
+		project, title string
+		minute         int64
 	}
 	count := make(map[label]int)
 	for i := range a.Sessions {
 		s := &a.Sessions[i]
-		count[label{s.Tool, s.Home.ID, s.Last / 60000}]++
+		count[label{s.Tool, s.Home.ID, s.Title, s.Last / 60000}]++
 	}
 	rows := make([]sessionRow, len(a.Sessions))
 	for i := range a.Sessions {
 		s := &a.Sessions[i]
 		rows[i].Session = s
-		if count[label{s.Tool, s.Home.ID, s.Last / 60000}] > 1 {
+		if count[label{s.Tool, s.Home.ID, s.Title, s.Last / 60000}] > 1 {
 			rows[i].tag = localTag(s.ID)
 		}
 	}
@@ -224,6 +223,11 @@ func (c *scopeView) sessionButton(item navigationRow) {
 	if item.tag != "" {
 		full += " " + item.tag
 	}
+	name := item.Tool.Name()
+	if item.Title != "" {
+		name = item.Title
+		full = name + " · " + full
+	}
 	stamp := localStamp(item.Last)
 	n := fmt.Sprintf("%d 问", item.Questions)
 	if item.Questions == 0 {
@@ -240,13 +244,13 @@ func (c *scopeView) sessionButton(item navigationRow) {
 		toolIcon(item.Tool, 24)
 		ui.Column().Style(equal, s.Gap(3)).Children(func() {
 			ui.Row().Style(row, s.Gap(5)).Children(func() {
-				word(item.Tool.Name(), 12, s.Medium, ink).Style(equal, s.When(on, s.TextColor(accent)))
+				word(name, 12, s.Medium, ink).Style(equal, s.When(on, s.TextColor(accent)))
 				word(n, 11, s.Regular, muted).Style(num, s.NoShrink(true))
 			})
 			ui.Row().Style(row, s.Gap(4)).Children(func() {
 				word(stamp, 11, s.Regular, muted).Style(num)
 				ui.Spacer()
-				if item.tag != "" {
+				if item.tag != "" && item.Title == "" {
 					word(item.tag, 10, s.Medium, muted).Style(num).Tooltip("同一时间的独立会话，本机区分码")
 				} else {
 					word(totalText(item.Metrics, short), 11, s.Regular, muted).Style(num)

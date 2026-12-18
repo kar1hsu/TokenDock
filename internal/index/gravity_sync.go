@@ -58,6 +58,9 @@ func (s *Store) setGravityAccess(ctx context.Context, on, projects bool) error {
 	}
 	if !on {
 		s.reportMu.Lock()
+		if projects {
+			delete(s.titles, usage.Gravity)
+		}
 		s.reports = nil
 		s.reportMu.Unlock()
 		_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
